@@ -115,7 +115,8 @@ async function load() {
   people.clear(); for (const x of p.data) people.set(x.id, x);
   signoffs.clear(); for (const x of s.data) signoffs.set(x.item_id, x);
   evidence.clear(); for (const x of e.data) { if (!evidence.has(x.item_id)) evidence.set(x.item_id, []); evidence.get(x.item_id).push(x); }
-  if (!built) { areas = a.data; items = i.data; build(); }
+  if (!built || i.data.length !== items.length || a.data.length !== areas.length) { areas = a.data; items = i.data; build(); }
+  notice("");
   if (!items.length) notice('Signed in, but the checklist is empty. Run the seed SQL file in Supabase to load the items.');
   renderWho(); renderAll();
   if (!$('audit').hidden) loadAudit();
