@@ -98,3 +98,5 @@ table.audit td.when{white-space:nowrap;font-variant-numeric:tabular-nums}
 .asg b{color:var(--fg);font-weight:600}
 .asg .late{color:var(--crit);font-weight:600}
 form.f select,form.f input[type=date]{font:inherit;font-size:.92rem;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:7px 9px;max-width:100%}
+.addrow{padding:12px 16px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.addrow form.f{align-self:stretch}

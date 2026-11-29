@@ -5,7 +5,7 @@
 const cfg = window.TAWA_CONFIG || {};
 const BUCKET = 'handover-files';
 const KIND = { A: 'Action', I: 'Inform', C: 'Critical' };
-const ACTION = { sign_off: 'Signed off', attach: 'Attached', reopen: 'Reopened', set_name: 'Changed name', assign: 'Assigned', seed: 'Loaded' };
+const ACTION = { sign_off: 'Signed off', attach: 'Attached', reopen: 'Reopened', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
 const $ = id => document.getElementById(id);
 
 function h(tag, props, ...kids) {
@@ -143,18 +143,22 @@ function build() {
     a.el = h('section', { class: 'area' },
       h('div', { class: 'areahead' }, h('h2', null, h('span', { text: a.n }), a.title), a.tally),
       ref.length ? h('div', { class: 'ref' }, ref.map(r => typeof r === 'string' ? h('div', { text: r }) : h('div', { class: 'flag', text: r.flag }))) : null);
-    let g = null;
+    const byName = new Map();
     for (const it of items.filter(x => x.area === a.n)) {
-      if (!g || g.t !== it.grp) {
+      let g = byName.get(it.grp);
+      if (!g) {
         g = { t: it.grp, ids: [], el: h('div', { class: 'group' }, h('h3', { text: it.grp }), it.grp_note ? h('div', { class: 'gnote', text: it.grp_note }) : null) };
-        a.groups.push(g); a.el.append(g.el);
+        byName.set(it.grp, g); a.groups.push(g); a.el.append(g.el);
       }
       const r = { kind: it.kind, mark: h('span', { class: 'mark', 'aria-hidden': 'true' }), tags: h('div', { class: 'tags' }), asg: h('div', { class: 'asg' }), sig: h('div', { class: 'sig' }), ev: h('ul', { class: 'ev' }), acts: h('div', { class: 'acts' }), slot: h('div') };
       r.el = h('div', { class: 'item' },
-        h('div', { class: 'top' }, r.mark, h('div', { class: 'txt' }, h('div', { class: 't', text: it.body }), detailNode(it.detail), r.tags)),
+        h('div', { class: 'top' }, r.mark, h('div', { class: 'txt' }, h('div', { class: 't', text: it.body }), detailNode(it.detail),
+          it.created_by ? h('div', { class: 'hint', text: 'Added by ' + nameOf(it.created_by) + ' · ' + fmt(it.created_at) }) : null, r.tags)),
         h('div', { class: 'below' }, r.asg, r.sig, r.ev, r.acts, r.slot));
       rows.set(it.id, r); a.ids.push(it.id); g.ids.push(it.id); g.el.append(r.el);
     }
+    a.addSlot = h('div');
+    a.el.append(h('div', { class: 'addrow' }, h('button', { class: 'btn', type: 'button', text: 'Add a task to this area…', onclick: () => openAdd(a) }), a.addSlot));
     root.append(a.el);
   }
   $('nAll').textContent = rows.size;
@@ -220,7 +224,7 @@ function applyFilter() {
   for (const a of areas) {
     let any = false;
     for (const g of a.groups) { let ga = false; for (const id of g.ids) { const v = vis(id); rows.get(id).el.hidden = !v; ga = ga || v; } g.el.hidden = !ga; any = any || ga; }
-    a.el.hidden = !any;
+    a.el.hidden = !any && (filter !== 'all' || a.ids.length > 0);
   }
 }
 
@@ -268,6 +272,35 @@ function openForm(id, mode) {
   r.slot.replaceChildren(f); note.focus();
 }
 
+// ---- add a task ---------------------------------------------------------
+function openAdd(a) {
+  const NEW = '\u0000new';
+  const grp = h('select', null, a.groups.map(g => h('option', { value: g.t, text: g.t })), h('option', { value: NEW, text: 'New group…' }));
+  const grpName = h('input', { type: 'text', placeholder: 'Name of the new group' });
+  const grpLabel = h('label', null, 'New group name', grpName);
+  const kind = h('select', null, Object.entries(KIND).map(([k, l]) => h('option', { value: k, text: l })));
+  const body = h('textarea', { rows: '2', placeholder: 'What needs to be done' });
+  const detail = h('input', { type: 'text', placeholder: 'Optional: contact, location or extra detail' });
+  const err = h('div', { class: 'err', role: 'alert' }); err.hidden = true;
+  const submit = h('button', { class: 'btn primary', type: 'submit', text: 'Add task' });
+  const sync = () => { grpLabel.hidden = grp.value !== NEW; };
+  grp.addEventListener('change', sync);
+  const f = h('form', { class: 'f', novalidate: true },
+    h('label', null, 'Task', body), h('label', null, 'Detail', detail),
+    h('label', null, 'Group', grp), grpLabel, h('label', null, 'Type', kind),
+    h('div', { class: 'hint', text: 'The task is recorded as added by you. It cannot be edited or removed afterwards, so check the wording.' }),
+    err,
+    h('div', { class: 'acts' }, submit, h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => a.addSlot.replaceChildren() })));
+  f.addEventListener('submit', async ev => {
+    ev.preventDefault(); submit.disabled = true; err.hidden = true;
+    const { error } = await sb.rpc('add_item', { p_area: a.n, p_grp: grp.value === NEW ? grpName.value : grp.value, p_kind: kind.value, p_body: body.value, p_detail: detail.value || null });
+    if (error) { err.textContent = error.message; err.hidden = false; submit.disabled = false; return; }
+    await load();
+  });
+  if (!a.groups.length) grp.value = NEW;
+  sync(); a.addSlot.replaceChildren(f); body.focus();
+}
+
 // ---- assign ------------------------------------------------------------
 function openAssign(id) {
   const r = rows.get(id), g = assigned.get(id) || {};
@@ -299,6 +332,7 @@ async function loadAudit() {
   $('auditBody').replaceChildren(...data.map(a => {
     const d = a.details || {};
     const detail = [d.note || d.reason, d.location && 'Location: ' + d.location, d.file_name && 'File: ' + d.file_name,
+      a.action === 'add_item' && [d.body, d.detail].filter(Boolean).join(' · '),
       a.action === 'assign' && (d.assigned_to ? 'To ' + nameOf(d.assigned_to) : 'Unassigned') + (d.due_date ? ' · Complete by ' + fmtDay(d.due_date) : ' · No date'),
       a.action === 'assign' && (d.previous_assigned_to || d.previous_due_date) && 'Was ' + (d.previous_assigned_to ? nameOf(d.previous_assigned_to) : 'unassigned') + (d.previous_due_date ? ', ' + fmtDay(d.previous_due_date) : ''),
       a.action === 'set_name' && (d.from || '(none)') + ' → ' + d.to,

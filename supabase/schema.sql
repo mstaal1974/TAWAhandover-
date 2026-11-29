@@ -30,6 +30,11 @@ create table if not exists public.items (
   sort int not null
 );
 
+-- Tasks added in the app (not from the handover document) record who added them.
+alter table public.items add column if not exists created_by uuid references public.profiles (id);
+alter table public.items add column if not exists created_at timestamptz;
+create sequence if not exists public.item_seq;
+
 create table if not exists public.evidence (
   id uuid primary key default gen_random_uuid(),
   item_id text not null references public.items (id),
@@ -196,6 +201,29 @@ begin
   return v_id;
 end $$;
 
+-- Add a new task to an existing area. It gets an id like N0001 and goes last in its group.
+create or replace function public.add_item(
+  p_area text, p_grp text, p_kind text, p_body text, p_detail text default null
+) returns text
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles := public._require_user(); v_id text; v_note text;
+begin
+  if not exists (select 1 from public.areas where n = p_area) then raise exception 'Unknown area.'; end if;
+  if p_kind is null or p_kind not in ('A', 'I', 'C') then raise exception 'Choose a type for the task.'; end if;
+  if nullif(btrim(p_body), '') is null then raise exception 'Describe the task.'; end if;
+  if nullif(btrim(p_grp), '') is null then raise exception 'Choose or name a group for the task.'; end if;
+  v_id := 'N' || lpad(nextval('public.item_seq')::text, 4, '0');
+  select grp_note into v_note from public.items where area = p_area and grp = btrim(p_grp) limit 1;
+  insert into public.items (id, area, grp, grp_note, kind, body, detail, sort, created_by, created_at)
+  values (v_id, p_area, btrim(p_grp), v_note, p_kind, btrim(p_body),
+          case when nullif(btrim(p_detail), '') is null then '[]'::jsonb else jsonb_build_array(btrim(p_detail)) end,
+          (select coalesce(max(sort), 0) + 1 from public.items), p.id, now());
+  insert into public.audit_log (actor, actor_email, action, item_id, details)
+  values (p.id, p.email, 'add_item', v_id, jsonb_build_object(
+    'area', p_area, 'group', btrim(p_grp), 'kind', p_kind, 'body', btrim(p_body), 'detail', nullif(btrim(p_detail), '')));
+  return v_id;
+end $$;
+
 -- Assign an item to a person and/or set the date it is to be completed by.
 -- Passing neither clears the assignment.
 create or replace function public.assign_item(
@@ -246,11 +274,13 @@ revoke all on function public.sign_off(text, text, text, text, text) from public
 revoke all on function public.reopen_item(text, text) from public, anon;
 revoke all on function public.set_my_name(text) from public, anon;
 revoke all on function public.assign_item(text, uuid, date) from public, anon;
+revoke all on function public.add_item(text, text, text, text, text) from public, anon;
 grant execute on function public.attach_evidence(text, text, text, text, text) to authenticated;
 grant execute on function public.sign_off(text, text, text, text, text) to authenticated;
 grant execute on function public.reopen_item(text, text) to authenticated;
 grant execute on function public.set_my_name(text) to authenticated;
 grant execute on function public.assign_item(text, uuid, date) to authenticated;
+grant execute on function public.add_item(text, text, text, text, text) to authenticated;
 
 -- ---- file storage -----------------------------------------------------------
 -- Private bucket. Signed-in users can add and read files; nobody can replace
