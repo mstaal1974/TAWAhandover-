@@ -2,7 +2,7 @@
 
 A shared handover checklist with a login, backed by Supabase.
 
-- Every person signs in with their own email, so each action is tied to a named account.
+- Every person signs in with their own email and password (or an emailed one-time code), so each action is tied to a named account.
 - An item can only be signed off with a note, a link or file location, or an uploaded file. The database enforces this, not just the page.
 - Sign-offs record who and when, using the signed-in account and the server clock.
 - A signed-off item can only be reopened with a reason. The earlier sign-off stays in the history.
@@ -26,11 +26,11 @@ A shared handover checklist with a login, backed by Supabase.
 3. **Load the checklist.** In the SQL editor, paste and run the seed file (`tawa-seed.sql`, supplied separately).
 4. **Lock down sign-ups.** Authentication > Sign In / Providers: keep Email enabled and turn **off** "Allow new users to sign up". Only people you invite can then sign in.
 5. **Show the code in the sign-in email.** Authentication > Emails > Magic Link template: include `{{ .Token }}` in the body, for example `Your sign-in code is {{ .Token }}`. Mail scanners such as Outlook Safe Links can use up a sign-in link before the person clicks it; the code always works.
-6. **Invite people.** Authentication > Users > Invite user, one per person, using their own work email. Do not share logins: the audit trail is only as good as one account per person.
+6. **Add people.** Authentication > Users > Add user > Create new user, one per person, using their own work email and a starting password, with "Auto Confirm User" ticked. Give each person their password privately; they can change it in the app with "Set password". This sends no email. Do not share logins: the audit trail is only as good as one account per person.
 7. **Connect the app.** Put the Project URL and `anon` `public` key (Project Settings > API) into `config.js`.
 8. **Host the app** anywhere that serves static files (GitHub Pages, Netlify, Cloudflare Pages, Vercel). Then set Authentication > URL Configuration > Site URL to the hosted address.
 
-For serious use, set up custom SMTP in Supabase (Authentication > Emails): the built-in email service only sends a few emails per hour.
+Emailed sign-in codes use Supabase's built-in email service, which only sends a few emails per hour across the whole project. Password sign-in avoids that limit. To rely on emailed codes or invitations, set up custom SMTP in Supabase (Authentication > Emails).
 
 ## How the audit trail works
 
