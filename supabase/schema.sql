@@ -55,6 +55,15 @@ create table if not exists public.signoffs (
   source text not null default 'user'
 );
 
+-- Who an item is assigned to and the date it is to be completed by.
+create table if not exists public.assignments (
+  item_id text primary key references public.items (id),
+  assigned_to uuid references public.profiles (id),
+  due_date date,
+  assigned_by uuid references public.profiles (id),
+  assigned_at timestamptz
+);
+
 create table if not exists public.audit_log (
   id bigint generated always as identity primary key,
   at timestamptz not null default now(),
@@ -72,11 +81,12 @@ alter table public.items enable row level security;
 alter table public.evidence enable row level security;
 alter table public.signoffs enable row level security;
 alter table public.audit_log enable row level security;
+alter table public.assignments enable row level security;
 
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles', 'areas', 'items', 'evidence', 'signoffs', 'audit_log'] loop
+  foreach t in array array['profiles', 'areas', 'items', 'evidence', 'signoffs', 'audit_log', 'assignments'] loop
     execute format('drop policy if exists "signed-in read" on public.%I', t);
     execute format('create policy "signed-in read" on public.%I for select to authenticated using (true)', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
@@ -186,6 +196,38 @@ begin
   return v_id;
 end $$;
 
+-- Assign an item to a person and/or set the date it is to be completed by.
+-- Passing neither clears the assignment.
+create or replace function public.assign_item(
+  p_item text, p_assignee uuid default null, p_due date default null
+) returns void
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles := public._require_user(); old public.assignments;
+begin
+  if not exists (select 1 from public.items where id = p_item) then
+    raise exception 'Unknown checklist item.';
+  end if;
+  if p_assignee is not null and not exists (select 1 from public.profiles where id = p_assignee) then
+    raise exception 'That person does not have a login for this checklist.';
+  end if;
+  select * into old from public.assignments where item_id = p_item;
+  if old.assigned_to is not distinct from p_assignee and old.due_date is not distinct from p_due then
+    return;
+  end if;
+  if p_assignee is null and p_due is null then
+    delete from public.assignments where item_id = p_item;
+  else
+    insert into public.assignments (item_id, assigned_to, due_date, assigned_by, assigned_at)
+    values (p_item, p_assignee, p_due, p.id, now())
+    on conflict (item_id) do update set assigned_to = excluded.assigned_to, due_date = excluded.due_date,
+      assigned_by = excluded.assigned_by, assigned_at = excluded.assigned_at;
+  end if;
+  insert into public.audit_log (actor, actor_email, action, item_id, details)
+  values (p.id, p.email, 'assign', p_item, jsonb_build_object(
+    'assigned_to', p_assignee, 'due_date', p_due,
+    'previous_assigned_to', old.assigned_to, 'previous_due_date', old.due_date));
+end $$;
+
 create or replace function public.set_my_name(p_name text) returns void
 language plpgsql security definer set search_path = public as $$
 declare p public.profiles := public._require_user();
@@ -203,10 +245,12 @@ revoke all on function public.attach_evidence(text, text, text, text, text) from
 revoke all on function public.sign_off(text, text, text, text, text) from public, anon;
 revoke all on function public.reopen_item(text, text) from public, anon;
 revoke all on function public.set_my_name(text) from public, anon;
+revoke all on function public.assign_item(text, uuid, date) from public, anon;
 grant execute on function public.attach_evidence(text, text, text, text, text) to authenticated;
 grant execute on function public.sign_off(text, text, text, text, text) to authenticated;
 grant execute on function public.reopen_item(text, text) to authenticated;
 grant execute on function public.set_my_name(text) to authenticated;
+grant execute on function public.assign_item(text, uuid, date) to authenticated;
 
 -- ---- file storage -----------------------------------------------------------
 -- Private bucket. Signed-in users can add and read files; nobody can replace
