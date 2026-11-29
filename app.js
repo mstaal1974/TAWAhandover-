@@ -43,12 +43,21 @@ const nameOf = id => { if (!id) return 'the original handover document'; const p
 const loginMsg = (err, ok) => { $('loginErr').textContent = err || ''; show($('loginErr'), !!err); $('loginOk').textContent = ok || ''; show($('loginOk'), !!ok); };
 $('login').addEventListener('submit', async ev => {
   ev.preventDefault();
+  const email = $('email').value.trim(), password = $('password').value;
+  if (!email || !password) return loginMsg('Enter your email address and password.');
+  $('pwBtn').disabled = true; loginMsg();
+  const { error } = await sb.auth.signInWithPassword({ email, password });
+  $('pwBtn').disabled = false;
+  if (error) loginMsg('That email and password did not match. Check them, or ask the checklist owner to reset your password.');
+});
+$('sendBtn').addEventListener('click', async () => {
   const email = $('email').value.trim();
-  if (!email) return loginMsg('Enter your email address.');
+  if (!email) return loginMsg('Enter your email address first.');
   $('sendBtn').disabled = true; loginMsg();
   const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } });
   $('sendBtn').disabled = false;
-  if (error) return loginMsg(/signups? not allowed|not found/i.test(error.message) ? 'That email has not been invited. Ask the checklist owner to add you.' : 'Could not send the email: ' + error.message);
+  if (error) return loginMsg(/rate limit/i.test(error.message) ? 'Too many sign-in emails have been sent in the last hour. Sign in with your password, or try again later.'
+    : /signups? not allowed|not found/i.test(error.message) ? 'That email has not been added. Ask the checklist owner to add you.' : 'Could not send the email: ' + error.message);
   show($('codeStep'), true); loginMsg('', 'Email sent to ' + email + '. Enter the code below.'); $('code').focus();
 });
 $('verifyBtn').addEventListener('click', async () => {
@@ -77,6 +86,18 @@ function renderWho() {
   };
   if (p && !p.full_name) { w.append('Signed in as ', h('b', { text: me.email }), ' · ', h('button', { class: 'linkbtn', type: 'button', text: 'Add your name', onclick: edit })); }
   else w.append('Signed in as ', h('b', { text: p ? p.full_name : me.email }), ' · ', h('button', { class: 'linkbtn', type: 'button', text: 'Change name', onclick: edit }));
+  w.append(' · ', h('button', { class: 'linkbtn', type: 'button', text: 'Set password', onclick: () => {
+    const input = h('input', { type: 'password', id: 'newPw', autocomplete: 'new-password', placeholder: 'New password (8+ characters)' });
+    const save = h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: async () => {
+      if (input.value.length < 8) return notice('Use at least 8 characters for the password.');
+      save.disabled = true;
+      const { error } = await sb.auth.updateUser({ password: input.value });
+      if (error) { save.disabled = false; return notice(error.message); }
+      notice('Password saved. Use it with your email next time you sign in.'); renderWho();
+    } });
+    w.replaceChildren(h('span', { class: 'inline' }, input, save, h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: renderWho })));
+    input.focus();
+  } }));
   w.append(' · ', h('button', { class: 'linkbtn', type: 'button', text: 'Sign out', onclick: () => sb.auth.signOut() }));
 }
 
