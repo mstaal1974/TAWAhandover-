@@ -1,82 +1,50 @@
-# TAWA Handover
+# TAWA Handover Checklist
 
-Handover checklist and storage for TAWA. Tick items off as they are completed
-and file the supporting material in the folders below.
+A shared handover checklist with a login, backed by Supabase.
 
-| Field | Detail |
+- Every person signs in with their own email, so each action is tied to a named account.
+- An item can only be signed off with a note, a link or file location, or an uploaded file. The database enforces this, not just the page.
+- Sign-offs record who and when, using the signed-in account and the server clock.
+- A signed-off item can only be reopened with a reason. The earlier sign-off stays in the history.
+- Every sign-off, attachment, reopen and name change is written to an audit log that cannot be edited or deleted from the app.
+- Files of any type are stored in a private Supabase storage bucket.
+
+## What is in this repository
+
+| File | Purpose |
 |---|---|
-| Handing over | _name / role_ |
-| Receiving | _name / role_ |
-| Handover start | _date_ |
-| Target completion | _date_ |
-| Status | Not started |
+| `index.html`, `app.js`, `styles.css` | The web app. Contains no checklist content. |
+| `config.js` | Your Supabase project URL and anon key. |
+| `supabase/schema.sql` | Tables, access rules, audited functions and the file bucket. |
 
-## What is stored here
+**This repository is public.** The checklist content itself (names, contacts, contract detail) is not stored here. It is loaded into Supabase from a separate seed file and is only visible after sign-in. Do not commit that seed file, the `service_role` key, or any passwords.
 
-| Folder | Contents |
+## Setup
+
+1. **Create a Supabase project** at <https://supabase.com/dashboard>.
+2. **Create the database.** In the SQL editor, paste and run `supabase/schema.sql`.
+3. **Load the checklist.** In the SQL editor, paste and run the seed file (`tawa-seed.sql`, supplied separately).
+4. **Lock down sign-ups.** Authentication > Sign In / Providers: keep Email enabled and turn **off** "Allow new users to sign up". Only people you invite can then sign in.
+5. **Show the code in the sign-in email.** Authentication > Emails > Magic Link template: include `{{ .Token }}` in the body, for example `Your sign-in code is {{ .Token }}`. Mail scanners such as Outlook Safe Links can use up a sign-in link before the person clicks it; the code always works.
+6. **Invite people.** Authentication > Users > Invite user, one per person, using their own work email. Do not share logins: the audit trail is only as good as one account per person.
+7. **Connect the app.** Put the Project URL and `anon` `public` key (Project Settings > API) into `config.js`.
+8. **Host the app** anywhere that serves static files (GitHub Pages, Netlify, Cloudflare Pages, Vercel). Then set Authentication > URL Configuration > Site URL to the hosted address.
+
+For serious use, set up custom SMTP in Supabase (Authentication > Emails): the built-in email service only sends a few emails per hour.
+
+## How the audit trail works
+
+Signed-in users can read every table and write to none of them directly. All changes go through four database functions:
+
+| Function | What it does |
 |---|---|
-| [`documents/`](documents/) | Contracts, agreements, scopes, reports, templates and other reference documents |
-| [`access-and-systems/`](access-and-systems/) | Lists of systems, accounts and who holds access (**no passwords or keys**) |
-| [`contacts/`](contacts/) | Key contacts, stakeholders and escalation paths |
-| [`meeting-notes/`](meeting-notes/) | Handover meeting notes and decisions, named `YYYY-MM-DD-topic.md` |
+| `sign_off` | Adds the evidence and the sign-off together. Fails without a note, location or file, or if the item is already signed off. |
+| `attach_evidence` | Adds a note, location or file to an item without signing it off. |
+| `reopen_item` | Removes a sign-off. Requires a reason and records who had signed it. |
+| `set_my_name` | Sets the display name shown beside the person's email. |
 
-> **Do not commit passwords, API keys, tokens or personal/student records to
-> this repository.** Record *where* a credential lives (e.g. the password
-> manager entry) and transfer it through that tool instead.
+Each one takes the user from the login session and the time from the server, so neither can be supplied by the browser, and each writes a row to `audit_log`. There are no update or delete paths for evidence, files or the audit log.
 
-## Handover checklist
+People with access to the Supabase dashboard (project owners) can still change data directly in the database. Keep that access to as few people as possible.
 
-### 1. Overview and context
-- [ ] Summary of what TAWA is, its purpose and current state written up
-- [ ] Key dates, deadlines and milestones listed
-- [ ] Outstanding commitments and promises to stakeholders recorded
-- [ ] Known issues, risks and open decisions documented
-
-### 2. Documents
-- [ ] Contracts and agreements filed in `documents/`
-- [ ] Current scopes, plans and reports filed
-- [ ] Templates and working files filed or linked
-- [ ] Location of any documents held elsewhere (Drive, SharePoint, email) recorded
-
-### 3. Systems and access
-- [ ] List of systems, tools and accounts in use completed
-- [ ] Owner/admin for each system identified
-- [ ] Access granted to the receiving person
-- [ ] Access removed or reduced for the person handing over
-- [ ] Credentials transferred via the password manager (not this repo)
-- [ ] Shared mailboxes, distribution lists and calendars updated
-
-### 4. People and contacts
-- [ ] Key contacts and their roles listed in `contacts/`
-- [ ] Stakeholders notified of the handover and new point of contact
-- [ ] Introductions made between receiver and key contacts
-- [ ] Escalation path documented
-
-### 5. Work in progress
-- [ ] Open tasks listed with status, owner and due date
-- [ ] Recurring tasks and their schedule documented (daily / weekly / monthly)
-- [ ] Next actions for the first 2 weeks agreed
-- [ ] Pending invoices, payments or approvals recorded
-
-### 6. Processes and know-how
-- [ ] Step-by-step notes for routine processes written
-- [ ] Undocumented "how we actually do it" knowledge captured
-- [ ] Compliance, reporting and audit obligations listed
-
-### 7. Sign-off
-- [ ] Handover walkthrough meeting held and notes filed in `meeting-notes/`
-- [ ] Receiver confirms they have everything needed
-- [ ] Follow-up/support period agreed (who to ask, until when)
-- [ ] Handover signed off by both parties
-
-## Open tasks
-
-| # | Task | Owner | Due | Status |
-|---|---|---|---|---|
-| 1 | | | | |
-
-## Handover log
-
-| Date | What was handed over | By | Notes |
-|---|---|---|---|
-| | | | |
+Items already marked as actioned in the original handover document are loaded as signed off with source `handover-doc` and no named person.
