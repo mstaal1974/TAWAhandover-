@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>TAWA Handover Checklist</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <h1>TAWA Handover Checklist</h1>
+    <div class="who" id="who"></div>
+  </header>
+
+  <div class="notice" id="notice" hidden></div>
+
+  <div class="card" id="setup" hidden>
+    <h2>Not connected yet</h2>
+    <p class="lede">Add your Supabase project URL and anon key to <code>config.js</code>, then reload. The steps are in the README.</p>
+  </div>
+
+  <form class="card" id="login" hidden novalidate>
+    <h2>Sign in</h2>
+    <p class="lede">Enter your work email. You'll be emailed a sign-in link and a one-time code. Only people who have been invited can sign in.</p>
+    <label>Email <input type="email" id="email" autocomplete="email" required></label>
+    <button class="btn primary" type="submit" id="sendBtn">Email me a sign-in code</button>
+    <div id="codeStep" hidden>
+      <label>Code from the email <input type="text" id="code" inputmode="numeric" autocomplete="one-time-code"></label>
+      <p class="hint">Or open the link in the email on this device.</p>
+      <button class="btn primary" type="button" id="verifyBtn">Sign in</button>
+    </div>
+    <div class="err" id="loginErr" role="alert" hidden></div>
+    <div class="ok" id="loginOk" hidden></div>
+  </form>
+
+  <div id="app" hidden class="wrap">
+    <div class="summary">
+      <div class="sumrow">
+        <div class="count"><span id="nDone">0</span> of <span id="nAll">0</span> <small>signed off</small></div>
+        <div class="tabs">
+          <button class="chipbtn" type="button" id="tabList" aria-pressed="true">Checklist</button>
+          <button class="chipbtn" type="button" id="tabAudit" aria-pressed="false">Audit log</button>
+          <button class="chipbtn" type="button" id="refresh">Refresh</button>
+        </div>
+      </div>
+      <div class="bar"><i id="barFill"></i></div>
+      <div class="filters" id="filters"></div>
+    </div>
+    <div id="areas" class="wrap"></div>
+    <div id="audit" hidden>
+      <div class="tablewrap"><table class="audit">
+        <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Item</th><th>Detail</th></tr></thead>
+        <tbody id="auditBody"></tbody>
+      </table></div>
+    </div>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
