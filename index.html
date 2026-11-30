@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <title>TAWA Handover Checklist</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=10">
+<link rel="stylesheet" href="styles.css?v=11">
 </head>
 <body>
 <div class="wrap">
@@ -41,11 +41,13 @@
   <div id="app" hidden class="wrap">
     <div class="summary">
       <div class="sumrow">
-        <div class="count"><span id="nDone">0</span> of <span id="nAll">0</span> <small>ABC checked</small> <small>· <span id="nComp">0</span> completed</small></div>
+        <div class="count"><span id="nDone">0</span> of <span id="nAll">0</span> <small>ABC checked</small> <small>· <span id="nComp">0</span> completed<span id="nNa"></span></small></div>
         <div class="tabs">
           <button class="chipbtn" type="button" id="tabList" aria-pressed="true">Checklist</button>
           <button class="chipbtn" type="button" id="tabFollow" aria-pressed="false">Follow-ups &amp; recurring</button>
           <button class="chipbtn" type="button" id="tabBoard" aria-pressed="false">Priority board</button>
+          <button class="chipbtn" type="button" id="tabPeople" aria-pressed="false" hidden>People</button>
+          <button class="chipbtn" type="button" id="tabClose" aria-pressed="false" hidden>Close-out</button>
           <button class="chipbtn" type="button" id="tabAudit" aria-pressed="false">Audit log</button>
           <button class="chipbtn" type="button" id="refresh">Refresh</button>
         </div>
@@ -54,6 +56,34 @@
       <div class="filters" id="filters"></div>
     </div>
     <div id="areas" class="wrap"></div>
+    <div class="notice" id="closedBanner" hidden></div>
+    <div id="people" hidden>
+      <section class="area">
+        <div class="areahead"><h2>People and roles</h2><span class="tally">One login per person</span></div>
+        <div class="ref">
+          <div>The handover team marks items completed. The ABC side checks them, and can mark items not applicable. Nobody can check an item they completed.</div>
+          <div>An administrator sets each person’s role here and gives the final sign-off. New logins are created in Supabase (Authentication &gt; Users), then given a role on this page.</div>
+        </div>
+        <div class="addrow" id="claimBox" hidden>
+          <div>There is no administrator yet. The first person to take the role can then set everyone else’s.</div>
+          <button class="btn primary" type="button" id="claimBtn">Make me the administrator</button>
+        </div>
+        <div class="tablewrap plain"><table class="audit">
+          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Administrator</th></tr></thead>
+          <tbody id="peopleBody"></tbody>
+        </table></div>
+      </section>
+    </div>
+    <div id="close" hidden>
+      <section class="area">
+        <div class="areahead"><h2>Close-out</h2><span class="tally" id="closeStats"></span></div>
+        <div class="addrow">
+          <div><b>Handover register</b><div class="hint">Every item with its status, people, dates and evidence notes, plus the full audit log, as spreadsheet files.</div></div>
+          <div class="acts"><button class="btn" type="button" id="expRegister">Download register (CSV)</button><button class="btn" type="button" id="expAudit">Download audit log (CSV)</button></div>
+        </div>
+        <div class="addrow" id="closeBox"></div>
+      </section>
+    </div>
     <div id="board" hidden>
       <div class="boardbar">
         <span class="hint">Drag an item to another column to change its priority, or use the “Move to” menu on the card. Every move is recorded in the audit log.</span>
@@ -77,7 +107,7 @@
   </div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="config.js?v=10"></script>
-<script src="app.js?v=10"></script>
+<script src="config.js?v=11"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
