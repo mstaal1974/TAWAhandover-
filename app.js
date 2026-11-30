@@ -73,15 +73,33 @@ $('sendBtn').addEventListener('click', async () => {
   $('sendBtn').disabled = false;
   if (error) return loginMsg(/rate limit/i.test(error.message) ? 'Too many sign-in emails have been sent in the last hour. Sign in with your password, or try again later.'
     : /signups? not allowed|not found/i.test(error.message) ? 'That email has not been added. Ask the checklist owner to add you.' : 'Could not send the email: ' + error.message);
+  otpType = 'email'; $('verifyBtn').textContent = 'Sign in';
   show($('codeStep'), true); loginMsg('', 'Email sent to ' + email + '. Enter the code below.'); $('code').focus();
+});
+// Forgot password: email a reset link and code. Either one signs the person in to a
+// screen where they must choose a new password.
+let otpType = 'email';
+const getRecovering = () => { try { return sessionStorage.getItem('tawa-recovering') === '1'; } catch (e) { return recoveringMem; } };
+let recoveringMem = false;
+const setRecovering = on => { recoveringMem = on; try { on ? sessionStorage.setItem('tawa-recovering', '1') : sessionStorage.removeItem('tawa-recovering'); } catch (e) { /* storage unavailable */ } };
+$('forgotBtn').addEventListener('click', async () => {
+  const email = $('email').value.trim();
+  if (!email) return loginMsg('Enter your email address first, then choose “Forgot your password?”.');
+  $('forgotBtn').disabled = true; loginMsg();
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  $('forgotBtn').disabled = false;
+  if (error) return loginMsg(/rate limit/i.test(error.message) ? 'Too many emails have been sent in the last hour. Try again later, or ask an administrator to reset your password.' : 'Could not send the email: ' + error.message);
+  otpType = 'recovery'; show($('codeStep'), true); $('verifyBtn').textContent = 'Continue';
+  loginMsg('', 'If ' + email + ' has a login, a password reset email is on its way. Open the link in it, or enter the code from it below.'); $('code').focus();
 });
 $('verifyBtn').addEventListener('click', async () => {
   const token = $('code').value.replace(/\s/g, '');
   if (!token) return loginMsg('Enter the code from the email.');
   $('verifyBtn').disabled = true;
-  const { error } = await sb.auth.verifyOtp({ email: $('email').value.trim(), token, type: 'email' });
+  if (otpType === 'recovery') setRecovering(true);
+  const { error } = await sb.auth.verifyOtp({ email: $('email').value.trim(), token, type: otpType });
   $('verifyBtn').disabled = false;
-  if (error) loginMsg('That code did not work. Check it, or request a new one.');
+  if (error) { setRecovering(false); loginMsg('That code did not work. Check it, or request a new one.'); }
 });
 
 $('pwGate').addEventListener('submit', async ev => {
@@ -95,10 +113,10 @@ $('pwGate').addEventListener('submit', async ev => {
   if (up.error) return fail(/different from the old/i.test(up.error.message) ? 'Choose a password different from the one you were given.' : up.error.message);
   const done = await sb.rpc('password_changed');
   if (done.error) return fail(done.error.message);
-  $('pw1').value = $('pw2').value = ''; btn.disabled = false;
+  $('pw1').value = $('pw2').value = ''; btn.disabled = false; setRecovering(false);
   await load();
 });
-$('pwOut').addEventListener('click', () => sb.auth.signOut());
+$('pwOut').addEventListener('click', () => { setRecovering(false); sb.auth.signOut(); });
 
 function renderWho() {
   const w = $('who'); w.replaceChildren();
@@ -165,7 +183,10 @@ async function load() {
   if (!built || i.data.length !== items.length || a.data.length !== areas.length) { areas = a.data; items = i.data; build(); }
   notice("");
   // A new login must set its own password before it can see or do anything else.
-  const gate = !!my().must_change_password;
+  const forced = !!my().must_change_password, gate = forced || getRecovering();
+  $('pwTitle').textContent = forced ? 'Set your own password' : 'Choose a new password';
+  $('pwLede').textContent = forced ? 'You signed in with a password someone else gave you. Choose your own before you continue, so that everything recorded under your name is yours alone.'
+    : 'You asked to reset your password. Choose a new one to continue.';
   show($('pwGate'), gate); show($('appBody'), !gate);
   if (gate) { renderWho(); $('pw1').focus(); return; }
   if (!items.length) notice('Signed in, but the checklist is empty. Run the seed SQL file in Supabase to load the items.');
@@ -847,8 +868,10 @@ $('refresh').addEventListener('click', () => load());
 
 // ---- session -----------------------------------------------------------
 let currentId = null;
-sb.auth.onAuthStateChange((_event, session) => {
+sb.auth.onAuthStateChange((event, session) => {
   const u = session && session.user;
+  if (event === 'PASSWORD_RECOVERY') { setRecovering(true); if (u && u.id === currentId) setTimeout(load, 0); }
+  if (event === 'SIGNED_OUT') setRecovering(false);
   if ((u && u.id) === currentId) return;
   currentId = u ? u.id : null; me = u || null;
   show($('login'), !u); show($('app'), !!u); notice('');
