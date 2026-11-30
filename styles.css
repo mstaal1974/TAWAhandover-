@@ -161,3 +161,19 @@ select.prio.low{background:var(--sunk);color:var(--fg)}
 .card2.done .ct{color:var(--muted)}
 @media (max-width:900px){#boardCols{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:520px){#boardCols{grid-template-columns:1fr}.colbody{max-height:50vh}}
+
+/* Roles, acceptance, not applicable, close-out */
+.item.na .t{text-decoration:line-through;color:var(--muted)}
+.acceptbtn{margin-left:8px;padding:2px 9px;font-size:.8rem}
+.tablewrap.plain{border:0;border-radius:0;border-top:1px solid var(--line)}
+table.audit select{font:inherit;font-size:.87rem;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 6px;max-width:100%}
+#closeBox p{margin:0}
+#closedBanner{margin-bottom:0}
+#app > *{min-width:0;max-width:100%}
+.area,.summary{min-width:0}
+.addrow > *{max-width:100%;min-width:0}
+.sumrow > *{min-width:0}
+.wrap > *{min-width:0;max-width:100%}
+.tabs{min-width:0;max-width:100%}
+.tabs .chipbtn{max-width:100%}
+@media (max-width:760px){.areahead .tally{white-space:normal}}

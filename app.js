@@ -8,7 +8,8 @@ const KIND = { A: 'Action', I: 'Inform', C: 'Critical' };
 const STAGE1 = 'James / Matt', STAGE2 = 'ABC';   // column headings: completed by, checked by
 const FREQ = { once: 'One-off follow-up', weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly', quarterly: 'Quarterly', halfyearly: 'Every 6 months', yearly: 'Yearly' };
 const PRIORITY = { high: 'High', medium: 'Medium', low: 'Low' };
-const ACTION = { set_priority: 'Changed priority', followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
+const SIDE = { handover: 'Handover team (James / Matt)', abc: 'ABC' };
+const ACTION = { claim_admin: 'Became administrator', set_role: 'Changed role', accept: 'Accepted assignment', not_applicable: 'Marked not applicable', restore: 'Restored item', final_signoff: 'Final sign-off', reopen_handover: 'Handover reopened', set_priority: 'Changed priority', followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
 const $ = id => document.getElementById(id);
 
 function h(tag, props, ...kids) {
@@ -43,6 +44,9 @@ const people = new Map();          // user id -> profile
 const assigned = new Map();        // item id -> assignment
 const follow = new Map();          // item id -> follow-up / recurring settings
 const priority = new Map();        // item id -> 'high' | 'medium' | 'low'
+const closures = new Map();        // item id -> not-applicable closure
+let closeout = null, hasRoles = false;
+const my = () => (me && people.get(me.id)) || {};
 const completed = new Map();       // item id -> completion (stage 1)
 let filter = 'all', built = false, hasAssign = false, hasStages = false, hasFollow = false, hasPriority = false, view = 'list';
 
@@ -95,6 +99,7 @@ function renderWho() {
   };
   if (p && !p.full_name) { w.append('Signed in as ', h('b', { text: me.email }), ' · ', h('button', { class: 'linkbtn', type: 'button', text: 'Add your name', onclick: edit })); }
   else w.append('Signed in as ', h('b', { text: p ? p.full_name : me.email }), ' · ', h('button', { class: 'linkbtn', type: 'button', text: 'Change name', onclick: edit }));
+  if (hasRoles) w.append(' · ', h('span', { text: 'Role: ' + (SIDE[my().side] || 'none yet') + (my().is_admin ? ', administrator' : '') }));
   w.append(' · ', h('button', { class: 'linkbtn', type: 'button', text: 'Set password', onclick: () => {
     const input = h('input', { type: 'password', id: 'newPw', autocomplete: 'new-password', placeholder: 'New password (8+ characters)' });
     const save = h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: async () => {
@@ -112,20 +117,25 @@ function renderWho() {
 
 // ---- data -------------------------------------------------------------
 async function load() {
-  const [a, i, e, s, p, g, c, fu, pr] = await Promise.all([
+  const [a, i, e, s, p, g, c, fu, pr, cl, co] = await Promise.all([
     sb.from('areas').select('*').order('sort'),
     sb.from('items').select('*').order('sort'),
     sb.from('evidence').select('*').order('created_at', { ascending: true, nullsFirst: true }),
     sb.from('signoffs').select('*'),
-    sb.from('profiles').select('id,email,full_name'),
+    sb.from('profiles').select('*'),
     sb.from('assignments').select('*'),
     sb.from('completions').select('*'),
     sb.from('followups').select('*'),
     sb.from('priorities').select('*'),
+    sb.from('closures').select('*'),
+    sb.from('closeout').select('*'),
   ]);
   const err = a.error || i.error || e.error || s.error || p.error;
   if (err) { notice('Could not load the checklist: ' + err.message); return; }
   // Assignments arrive with a later schema version; the rest still works without them.
+  hasRoles = !cl.error && !co.error && p.data.some(x => 'side' in x);
+  closures.clear(); if (!cl.error) for (const x of cl.data) closures.set(x.item_id, x);
+  closeout = (!co.error && co.data[0]) || null;
   priority.clear(); hasPriority = !pr.error; if (hasPriority) for (const x of pr.data) priority.set(x.item_id, x.priority);
   follow.clear(); hasFollow = !fu.error; if (hasFollow) for (const x of fu.data) follow.set(x.item_id, x);
   completed.clear(); hasStages = !c.error; if (hasStages) for (const x of c.data) completed.set(x.item_id, x);
@@ -137,7 +147,7 @@ async function load() {
   notice("");
   if (!items.length) notice('Signed in, but the checklist is empty. Run the seed SQL file in Supabase to load the items.');
   renderWho(); renderAll();
-  renderFollow(); renderBoard();
+  renderFollow(); renderBoard(); renderPeople(); renderClose();
   if (view === 'audit') loadAudit();
 }
 
@@ -164,12 +174,12 @@ function build() {
         g = { t: it.grp, ids: [], el: h('div', { class: 'group' }, h('h3', { text: it.grp }), it.grp_note ? h('div', { class: 'gnote', text: it.grp_note }) : null) };
         byName.set(it.grp, g); a.groups.push(g); a.el.append(g.el);
       }
-      const r = { kind: it.kind, c1: h('div', { class: 'stage' }), c2: h('div', { class: 'stage' }), tags: h('div', { class: 'tags' }), fol: h('div', { class: 'asg' }), asg: h('div', { class: 'asg' }), sig: h('div', { class: 'sig' }), ev: h('ul', { class: 'ev' }), acts: h('div', { class: 'acts' }), slot: h('div') };
+      const r = { kind: it.kind, c1: h('div', { class: 'stage' }), c2: h('div', { class: 'stage' }), tags: h('div', { class: 'tags' }), fol: h('div', { class: 'asg' }), na: h('div', { class: 'asg' }), asg: h('div', { class: 'asg' }), sig: h('div', { class: 'sig' }), ev: h('ul', { class: 'ev' }), acts: h('div', { class: 'acts' }), slot: h('div') };
       r.el = h('div', { class: 'item' },
         h('div', { class: 'main' },
           h('div', { class: 'txt' }, h('div', { class: 't', text: it.body }), detailNode(it.detail),
             it.created_by ? h('div', { class: 'hint', text: 'Added by ' + nameOf(it.created_by) + ' · ' + fmt(it.created_at) }) : null, r.tags),
-          h('div', { class: 'below' }, r.asg, r.fol, r.ev, r.acts)),
+          h('div', { class: 'below' }, r.na, r.asg, r.fol, r.ev, r.acts)),
         r.c1, r.c2, r.slot);
       rows.set(it.id, r); a.ids.push(it.id); g.ids.push(it.id); g.el.append(r.el);
     }
@@ -178,7 +188,7 @@ function build() {
     root.append(a.el);
   }
   $('nAll').textContent = rows.size;
-  const defs = [['all', 'All'], ['todo', 'To complete'], ['tocheck', 'Awaiting ABC check'], ['done', 'ABC checked'], ['A', 'Actions'], ['C', 'Critical'], ['I', 'Inform'], ['high', 'High priority'], ['medium', 'Medium priority'], ['low', 'Low priority'], ['mine', 'Assigned to me'], ['overdue', 'Overdue']];
+  const defs = [['all', 'All'], ['todo', 'To complete'], ['tocheck', 'Awaiting ABC check'], ['done', 'ABC checked'], ['A', 'Actions'], ['C', 'Critical'], ['I', 'Inform'], ['high', 'High priority'], ['medium', 'Medium priority'], ['low', 'Low priority'], ['mine', 'Assigned to me'], ['accept', 'Awaiting my acceptance'], ['na', 'Not applicable'], ['overdue', 'Overdue']];
   $('filters').replaceChildren(...defs.map(([k, l]) => h('button', { class: 'chipbtn', type: 'button', 'aria-pressed': k === filter ? 'true' : 'false', 'data-f': k, text: l, onclick: () => {
     filter = k; for (const b of $('filters').children) b.setAttribute('aria-pressed', b.dataset.f === k ? 'true' : 'false'); applyFilter();
   } })));
@@ -202,18 +212,38 @@ function evLine(e) {
   return li;
 }
 
-const isLate = id => { const g = assigned.get(id); return !!(g && g.due_date && !signoffs.has(id) && !completed.has(id) && g.due_date < today()); };
+const isLate = id => { const g = assigned.get(id); return !!(g && g.due_date && !signoffs.has(id) && !completed.has(id) && !closures.has(id) && g.due_date < today()); };
 
 // One sign-off column cell: who and when, or the button to do it.
-function stageCell(el, label, rec, by, at, doText, onDo, undoText, onUndo) {
+function stageCell(el, label, rec, by, at, doText, onDo, undoText, onUndo, hint) {
   el.classList.toggle('on', !!rec);
   el.replaceChildren(...[
     h('div', { class: 'stagelabel', text: label }),
     rec ? h('div', { class: 'stagewho' }, h('span', { class: 'tick', 'aria-hidden': 'true', text: '✓' }), by ? nameOf(by) : 'Handover document') : null,
     rec && at ? h('div', { class: 'stagewhen', text: fmt(at) }) : null,
     !rec && onDo ? h('button', { class: 'btn primary', type: 'button', text: doText, onclick: onDo }) : null,
+    !rec && !onDo && hint ? h('div', { class: 'hint', text: hint }) : null,
     rec && onUndo ? h('button', { class: 'linkbtn', type: 'button', text: undoText, onclick: onUndo }) : null,
   ].filter(Boolean));
+}
+
+// A one-field form for actions that need a reason or statement.
+function textForm(slot, o) {
+  const text = h('textarea', { rows: '2', placeholder: o.placeholder || '' });
+  const err = h('div', { class: 'err', role: 'alert' }); err.hidden = true;
+  const submit = h('button', { class: 'btn primary', type: 'submit', text: o.button, disabled: true });
+  const form = h('form', { class: 'f', novalidate: true },
+    h('label', null, o.label, text), o.hint ? h('div', { class: 'hint', text: o.hint }) : null, err,
+    h('div', { class: 'acts' }, submit, h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => slot.replaceChildren() })));
+  form.addEventListener('input', () => { submit.disabled = !text.value.trim(); });
+  form.addEventListener('submit', async ev => {
+    ev.preventDefault(); if (!text.value.trim()) return;
+    submit.disabled = true; err.hidden = true;
+    const { error } = await o.run(text.value);
+    if (error) { err.textContent = error.message; err.hidden = false; submit.disabled = false; return; }
+    slot.replaceChildren(); await load();
+  });
+  slot.replaceChildren(form); text.focus();
 }
 
 // Priority picker shown on each item. Saves as soon as a value is chosen.
@@ -233,14 +263,24 @@ function prioritySelect(id) {
 
 function renderItem(id) {
   const r = rows.get(id), s = signoffs.get(id), c = completed.get(id), ev = evidence.get(id) || [];
-  r.el.classList.toggle('done', !!s);
+  const na = closures.get(id), mine = my(), locked = !!closeout;
+  r.el.classList.toggle('done', !!s || !!na); r.el.classList.toggle('na', !!na);
   r.tags.replaceChildren(...[h('span', { class: 'tag ' + r.kind, text: KIND[r.kind] }),
-    s ? h('span', { class: 'tag done', text: 'ABC checked' }) : c ? h('span', { class: 'tag prog', text: 'Awaiting ABC check' }) : ev.length ? h('span', { class: 'tag prog', text: 'In progress' }) : null,
+    na ? h('span', { class: 'tag', text: 'Not applicable' }) : s ? h('span', { class: 'tag done', text: 'ABC checked' }) : c ? h('span', { class: 'tag prog', text: 'Awaiting ABC check' }) : ev.length ? h('span', { class: 'tag prog', text: 'In progress' }) : null,
     hasPriority ? prioritySelect(id) : null].filter(Boolean));
+  r.na.replaceChildren(...(na ? [h('b', { text: 'Not applicable: ' }), na.reason, h('span', { class: 'hint', text: ' · ' + nameOf(na.closed_by) + ' · ' + fmt(na.closed_at) })] : []));
+  show(r.na, !!na);
   const g = assigned.get(id), late = isLate(id);
   r.asg.replaceChildren(...(g ? [
     g.assigned_to ? h('span', null, 'Assigned to ', h('b', { text: nameOf(g.assigned_to) })) : h('span', { text: 'Unassigned' }),
+    g.assigned_to && hasRoles ? h('span', { class: g.accepted_at ? '' : 'late', text: g.accepted_at ? ' · Accepted ' + fmt(g.accepted_at) : ' · Not yet accepted' }) : null,
     g.due_date ? h('span', { class: late ? 'late' : '' , text: ' · Complete by ' + fmtDay(g.due_date) + (late ? ' (overdue)' : '') }) : null,
+    hasRoles && g.assigned_to === me.id && !g.accepted_at ? h('button', { class: 'btn primary acceptbtn', type: 'button', text: 'Accept this item', onclick: async ev => {
+      ev.target.disabled = true;
+      const { error } = await sb.rpc('accept_assignment', { p_item: id });
+      if (error) notice(error.message); else notice('');
+      await load();
+    } }) : null,
   ].filter(Boolean) : []));
   show(r.asg, !!g);
   const fo = follow.get(id), st = fo && followState(fo);
@@ -248,33 +288,49 @@ function renderItem(id) {
     h('span', { class: st === 'overdue' ? 'late' : '', text: ' · Due ' + fmtDay(fo.due_date) + (st === 'overdue' ? ' (overdue)' : '') }),
     h('span', { class: st === 'remind' ? 'late' : '', text: ' · Reminder ' + fmtDay(fo.remind_on) + (st === 'remind' ? ' (now)' : '') })] : []));
   show(r.fol, !!fo);
+  // Who may act: the handover team completes, the ABC side checks. Before roles exist, anyone may.
+  const canComplete = !locked && !na && (!hasRoles || mine.side === 'handover');
+  const canCheck = !locked && !na && (!hasRoles || mine.side === 'abc');
+  const ready = r.kind === 'I' || !!c || !hasRoles;
   show(r.c1, hasStages);
   if (hasStages) stageCell(r.c1, STAGE1 + ' completed', c, c && c.completed_by, c && c.completed_at,
-    'Mark completed…', () => openForm(id, 'complete'), 'Undo…', s ? null : () => openForm(id, 'undo'));
+    'Mark completed…', canComplete ? () => openForm(id, 'complete') : null, 'Undo…', canComplete && !s ? () => openForm(id, 'undo') : null,
+    na ? 'Not applicable' : locked ? 'Handover closed' : 'Handover team only');
   stageCell(r.c2, STAGE2 + ' checked', s, s && s.signed_by, s && s.signed_at,
-    'ABC check…', () => openForm(id, 'sign'), 'Reopen…', () => openForm(id, 'reopen'));
+    'ABC check…', canCheck && ready ? () => openForm(id, 'sign') : null, 'Reopen…', canCheck ? () => openForm(id, 'reopen') : null,
+    na ? 'Not applicable' : locked ? 'Handover closed' : !ready ? 'After completion' : 'ABC side only');
   r.ev.replaceChildren(...ev.map(evLine)); show(r.ev, ev.length > 0);
+  const canClose = hasRoles && !locked && (mine.side === 'abc' || mine.is_admin);
   r.acts.replaceChildren(...[
     h('button', { class: 'btn', type: 'button', text: 'Attach note, link or file…', onclick: () => openForm(id, 'attach') }),
     hasAssign && h('button', { class: 'btn', type: 'button', text: assigned.has(id) ? 'Change assignment…' : 'Assign…', onclick: () => openAssign(id) }),
     hasFollow && h('button', { class: 'btn', type: 'button', text: follow.has(id) ? 'Change recurring / follow-up…' : 'Recurring / follow-up…', onclick: () => openFollow(id, rows.get(id).slot) }),
+    canClose && !na && !s && h('button', { class: 'btn', type: 'button', text: 'Not applicable…', onclick: () => textForm(r.slot, { label: 'Why is this item not applicable? (required)', placeholder: 'For example: 2027 delivery is not proceeding', button: 'Mark not applicable', run: t => sb.rpc('mark_not_applicable', { p_item: id, p_reason: t }) }) }),
+    canClose && na && h('button', { class: 'btn', type: 'button', text: 'Restore…', onclick: () => textForm(r.slot, { label: 'Why is this item being restored? (required)', button: 'Restore item', run: t => sb.rpc('restore_item', { p_item: id, p_reason: t }) }) }),
   ].filter(Boolean));
 }
 
 function renderAll() {
-  let done = 0, comp = 0;
-  for (const id of rows.keys()) { renderItem(id); if (completed.has(id)) comp++; }
-  $('nComp').textContent = comp;
-  for (const a of areas) { const d = a.ids.filter(i => signoffs.has(i)).length; done += d; a.tally.textContent = a.ids.filter(i => completed.has(i)).length + ' completed · ' + d + ' ABC checked · of ' + a.ids.length; }
-  $('nDone').textContent = done;
-  $('barFill').style.width = (rows.size ? done / rows.size * 100 : 0) + '%';
+  let done = 0, comp = 0, na = 0;
+  for (const id of rows.keys()) { renderItem(id); if (closures.has(id)) na++; else { if (completed.has(id)) comp++; if (signoffs.has(id)) done++; } }
+  const total = rows.size - na;
+  $('nComp').textContent = comp; $('nDone').textContent = done; $('nAll').textContent = total;
+  $('nNa').textContent = na ? ' · ' + na + ' not applicable' : '';
+  for (const a of areas) { const live = a.ids.filter(i => !closures.has(i)); a.tally.textContent = live.filter(i => completed.has(i)).length + ' completed · ' + live.filter(i => signoffs.has(i)).length + ' ABC checked · of ' + live.length; }
+  $('barFill').style.width = (total ? done / total * 100 : 0) + '%';
+  $('closedBanner').textContent = closeout ? 'This handover was closed by ' + nameOf(closeout.signed_by) + ' on ' + fmt(closeout.signed_at) + '. Sign-off changes are locked; notes, attachments and follow-ups still work.' : '';
+  show($('closedBanner'), !!closeout);
   applyFilter();
 }
 
 function applyFilter() {
-  const vis = id => { const d = signoffs.has(id), c = completed.has(id); return filter === 'all' || (filter === 'todo' && !c && !d) || (filter === 'tocheck' && c && !d) || (filter === 'done' && d) || filter === rows.get(id).kind
-    || (PRIORITY[filter] && priority.get(id) === filter)
-    || (filter === 'mine' && (assigned.get(id) || {}).assigned_to === me.id) || (filter === 'overdue' && isLate(id)); };
+  const vis = id => {
+    const d = signoffs.has(id), c = completed.has(id), na = closures.has(id), g = assigned.get(id) || {};
+    return filter === 'all' || (filter === 'na' && na) || filter === rows.get(id).kind
+      || (PRIORITY[filter] && priority.get(id) === filter) || (filter === 'mine' && g.assigned_to === me.id)
+      || (!na && ((filter === 'todo' && !c && !d) || (filter === 'tocheck' && c && !d) || (filter === 'done' && d)
+        || (filter === 'overdue' && isLate(id)) || (filter === 'accept' && g.assigned_to === me.id && !g.accepted_at)));
+  };
   for (const a of areas) {
     let any = false;
     for (const g of a.groups) { let ga = false; for (const id of g.ids) { const v = vis(id); rows.get(id).el.hidden = !v; ga = ga || v; } g.el.hidden = !ga; any = any || ga; }
@@ -471,6 +527,8 @@ async function loadAudit() {
       a.action === 'add_item' && [d.body, d.detail].filter(Boolean).join(' · '),
       a.action === 'assign' && (d.assigned_to ? 'To ' + nameOf(d.assigned_to) : 'Unassigned') + (d.due_date ? ' · Complete by ' + fmtDay(d.due_date) : ' · No date'),
       a.action === 'assign' && (d.previous_assigned_to || d.previous_due_date) && 'Was ' + (d.previous_assigned_to ? nameOf(d.previous_assigned_to) : 'unassigned') + (d.previous_due_date ? ', ' + fmtDay(d.previous_due_date) : ''),
+      a.action === 'set_role' && (d.user_email || '') + ': ' + (SIDE[d.side] || 'no role') + (d.admin ? ', administrator' : '') + ' (was ' + (SIDE[d.previous_side] || 'no role') + (d.previous_admin ? ', administrator' : '') + ')',
+      a.action === 'restore' && d.previous_reason && 'Was not applicable: ' + d.previous_reason,
       a.action === 'set_name' && (d.from || '(none)') + ' → ' + d.to,
       a.action === 'uncomplete' && d.previous_completed_at && 'Was completed by ' + nameOf(d.previous_completed_by) + ' on ' + fmt(d.previous_completed_at),
       a.action === 'reopen' && d.previous_signed_at && 'Was ABC checked by ' + nameOf(d.previous_signed_by) + ' on ' + fmt(d.previous_signed_at)].filter(Boolean).join(' · ');
@@ -512,7 +570,7 @@ function boardCard(it) {
 
 function renderBoard() {
   show($('tabBoard'), hasPriority);
-  const pool = items.filter(i => showChecked || !signoffs.has(i.id));
+  const pool = items.filter(i => !closures.has(i.id) && (showChecked || !signoffs.has(i.id)));
   $('boardCols').replaceChildren(...COLS.map(([k, l]) => {
     const mine = pool.filter(i => (priority.get(i.id) || '') === k);
     const col = h('div', { class: 'col ' + (k || 'none') },
@@ -527,15 +585,91 @@ function renderBoard() {
 }
 $('boardToggle').addEventListener('click', () => { showChecked = !showChecked; renderBoard(); });
 
+// ---- people and roles ----------------------------------------------------
+function renderPeople() {
+  show($('tabPeople'), hasRoles); show($('tabClose'), hasRoles);
+  if (!hasRoles) return;
+  const admin = !!my().is_admin, list = [...people.values()].sort((a, b) => (a.full_name || a.email).localeCompare(b.full_name || b.email));
+  show($('claimBox'), !list.some(p => p.is_admin));
+  $('peopleBody').replaceChildren(...list.map(p => {
+    const side = h('select', { 'aria-label': 'Role for ' + p.email }, h('option', { value: '', selected: !p.side, text: 'No role (read, attach, assign only)' }),
+      Object.entries(SIDE).map(([k, l]) => h('option', { value: k, selected: k === p.side, text: l })));
+    const adm = h('input', { type: 'checkbox', 'aria-label': 'Administrator: ' + p.email }); adm.checked = !!p.is_admin;
+    const save = async () => {
+      side.disabled = adm.disabled = true;
+      const { error } = await sb.rpc('set_user_role', { p_user: p.id, p_side: side.value || null, p_admin: adm.checked });
+      if (error) notice(error.message); else notice('');
+      await load();
+    };
+    side.addEventListener('change', save); adm.addEventListener('change', save);
+    return h('tr', null, h('td', { text: (p.full_name || '(no name yet)') + (p.id === me.id ? ' (you)' : '') }), h('td', { text: p.email }),
+      h('td', null, admin ? side : (SIDE[p.side] || 'No role')), h('td', null, admin ? adm : (p.is_admin ? 'Yes' : '')));
+  }));
+}
+$('claimBtn').addEventListener('click', async () => {
+  const { error } = await sb.rpc('claim_admin');
+  if (error) notice(error.message); else notice('');
+  await load();
+});
+
+// ---- close-out: register export and final sign-off ------------------------
+function download(name, rowsOut) {
+  const esc = v => { const t = v == null ? '' : String(v); return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const blob = new Blob(['\ufeff' + rowsOut.map(r => r.map(esc).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+const who = id => { const p = id && people.get(id); return p ? (p.full_name ? p.full_name + ' <' + p.email + '>' : p.email) : ''; };
+function exportRegister() {
+  const areaOf = new Map(areas.map(a => [a.n, a.title]));
+  const out = [['Item', 'Area', 'Group', 'Type', 'Task', 'Status', 'Priority', 'Assigned to', 'Accepted', 'Complete by', 'Completed by', 'Completed at', 'ABC checked by', 'ABC checked at', 'Not applicable reason', 'Not applicable by', 'Recurring', 'Next due', 'Evidence and notes']];
+  for (const it of items) {
+    const id = it.id, s = signoffs.get(id), c = completed.get(id), n = closures.get(id), g = assigned.get(id) || {}, f = follow.get(id);
+    const ev = (evidence.get(id) || []).map(e => [e.created_at ? fmt(e.created_at) : 'Handover document', who(e.created_by), e.kind, e.note, e.location && 'Location: ' + e.location, e.file_name && 'File: ' + e.file_name].filter(Boolean).join(' | ')).join('\n');
+    out.push([id, it.area + ' ' + (areaOf.get(it.area) || ''), it.grp, KIND[it.kind], it.body,
+      n ? 'Not applicable' : s ? 'ABC checked' : c ? 'Completed, awaiting ABC check' : 'Outstanding', PRIORITY[priority.get(id)] || '',
+      who(g.assigned_to), g.accepted_at ? fmt(g.accepted_at) : '', g.due_date || '',
+      c ? (who(c.completed_by) || 'Handover document') : '', c ? fmt(c.completed_at) : '', s ? who(s.signed_by) : '', s ? fmt(s.signed_at) : '',
+      n ? n.reason : '', n ? who(n.closed_by) : '', f ? FREQ[f.frequency] : '', f ? f.due_date : '', ev]);
+  }
+  download('tawa-handover-register-' + today() + '.csv', out);
+}
+async function exportAudit() {
+  const { data, error } = await sb.from('audit_log').select('*').order('id', { ascending: true }).limit(10000);
+  if (error) return notice('Could not load the audit log: ' + error.message);
+  const out = [['When', 'Who', 'Action', 'Item', 'Details']];
+  for (const a of data) out.push([a.at, a.actor ? who(a.actor) : (a.actor_email || 'System'), ACTION[a.action] || a.action, a.item_id || '', JSON.stringify(a.details || {})]);
+  download('tawa-handover-audit-' + today() + '.csv', out);
+}
+$('expRegister').addEventListener('click', exportRegister);
+$('expAudit').addEventListener('click', exportAudit);
+
+function renderClose() {
+  if (!hasRoles) return;
+  const total = rows.size, na = closures.size, done = [...rows.keys()].filter(id => !closures.has(id) && signoffs.has(id)).length, out = total - na - done;
+  $('closeStats').textContent = done + ' ABC checked · ' + na + ' not applicable · ' + out + ' outstanding · ' + total + ' items in total';
+  const box = $('closeBox'), slot = h('div'), admin = !!my().is_admin;
+  if (closeout) box.replaceChildren(
+    h('p', null, h('b', { text: 'Closed by ' + nameOf(closeout.signed_by) + ' on ' + fmt(closeout.signed_at) + '.' })),
+    h('p', { text: closeout.note }),
+    admin ? h('button', { class: 'btn', type: 'button', text: 'Reopen the handover…', onclick: () => textForm(slot, { label: 'Why is the handover being reopened? (required)', button: 'Reopen handover', run: t => sb.rpc('reopen_handover', { p_reason: t }) }) }) : null, slot);
+  else box.replaceChildren(
+    h('p', { text: out ? out + ' item(s) are still outstanding. Each must be ABC checked or marked not applicable before the final sign-off.' : 'Nothing is outstanding. The handover can be given its final sign-off.' }),
+    admin ? h('button', { class: 'btn primary', type: 'button', text: 'Give the final sign-off…', disabled: out > 0 || !total, onclick: () => textForm(slot, { label: 'Closing statement (required)', placeholder: 'For example: All items checked and accepted. Handover complete.', button: 'Sign off the handover as ' + (my().full_name || me.email), hint: 'This locks completions, checks and not-applicable changes until an administrator reopens the handover.', run: t => sb.rpc('final_signoff', { p_note: t }) }) })
+      : h('p', { class: 'hint', text: 'Only an administrator can give the final sign-off.' }), slot);
+}
+
 function tab(v) {
   view = v;
-  show($('areas'), v === 'list'); show($('filters'), v === 'list'); show($('follow'), v === 'follow'); show($('board'), v === 'board'); show($('audit'), v === 'audit');
-  for (const [id, k] of [['tabList', 'list'], ['tabFollow', 'follow'], ['tabBoard', 'board'], ['tabAudit', 'audit']]) $(id).setAttribute('aria-pressed', v === k ? 'true' : 'false');
+  show($('areas'), v === 'list'); show($('filters'), v === 'list'); show($('follow'), v === 'follow'); show($('board'), v === 'board'); show($('people'), v === 'people'); show($('close'), v === 'close'); show($('audit'), v === 'audit');
+  for (const [id, k] of [['tabList', 'list'], ['tabFollow', 'follow'], ['tabBoard', 'board'], ['tabPeople', 'people'], ['tabClose', 'close'], ['tabAudit', 'audit']]) $(id).setAttribute('aria-pressed', v === k ? 'true' : 'false');
   if (v === 'audit') loadAudit();
 }
 $('tabList').addEventListener('click', () => tab('list'));
 $('tabFollow').addEventListener('click', () => tab('follow'));
 $('tabBoard').addEventListener('click', () => tab('board'));
+$('tabPeople').addEventListener('click', () => tab('people'));
+$('tabClose').addEventListener('click', () => tab('close'));
 $('tabAudit').addEventListener('click', () => tab('audit'));
 $('refresh').addEventListener('click', () => load());
 

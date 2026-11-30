@@ -11,6 +11,8 @@ A shared handover checklist with a login, backed by Supabase.
 - Items can be assigned to a person with a complete-by date; overdue items are flagged and each person can filter to their own.
 - Items can be flagged as follow-ups or recurring, with a required due date and reminder, and are listed on their own tab.
 - Each item can be given a high, medium or low priority. A Priority board tab shows items in columns by priority, and dragging a card between columns changes it.
+- Each login has a role. Only the handover team can mark items completed and only the ABC side can check them; an action or critical item must be completed before it is checked, and nobody can check their own completion.
+- A Close-out tab exports the register and audit log as CSV and holds the final sign-off.
 - New tasks can be added to any area from the app.
 - Files of any type are stored in a private Supabase storage bucket.
 
@@ -51,6 +53,10 @@ Signed-in users can read every table and write to none of them directly. All cha
 | `set_followup` | Flags an item as a follow-up or recurring item. Requires a due date and a reminder date. |
 | `followup_done` | Records a follow-up as done (note required) and moves a recurring item to its next due date. |
 | `clear_followup` | Removes the flag. Requires a reason. |
+| `claim_admin`, `set_user_role` | The first administrator claims the role, then sets each person's side (handover team or ABC) and who else is an administrator. |
+| `accept_assignment` | The person an item is assigned to confirms they accept it. Only they can. |
+| `mark_not_applicable`, `restore_item` | The ABC side or an administrator closes an item as not applicable, or restores it. Both need a reason. |
+| `final_signoff`, `reopen_handover` | An administrator closes the whole handover once every item is ABC checked or not applicable, which locks sign-off changes; reopening needs a reason. |
 | `set_priority` | Sets an item's priority to high, medium or low, or clears it. Records the previous priority. |
 | `assign_item` | Assigns an item to a person and sets the date it is to be completed by. Records the previous assignee and date. |
 | `reopen_item` | Removes a sign-off. Requires a reason and records who had signed it. |
