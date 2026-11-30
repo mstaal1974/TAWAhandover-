@@ -74,7 +74,7 @@ $('sendBtn').addEventListener('click', async () => {
   if (error) return loginMsg(/rate limit/i.test(error.message) ? 'Too many sign-in emails have been sent in the last hour. Sign in with your password, or try again later.'
     : /signups? not allowed|not found/i.test(error.message) ? 'That email has not been added. Ask the checklist owner to add you.' : 'Could not send the email: ' + error.message);
   otpType = 'email'; $('verifyBtn').textContent = 'Sign in';
-  show($('codeStep'), true); loginMsg('', 'Email sent to ' + email + '. Enter the code below.'); $('code').focus();
+  show($('codeStep'), true); loginMsg('', 'Email sent to ' + email + '. Open the link in it on this device. If the email shows a code, you can enter that below instead.'); $('code').focus();
 });
 // Forgot password: email a reset link and code. Either one signs the person in to a
 // screen where they must choose a new password.
@@ -90,7 +90,7 @@ $('forgotBtn').addEventListener('click', async () => {
   $('forgotBtn').disabled = false;
   if (error) return loginMsg(/rate limit/i.test(error.message) ? 'Too many emails have been sent in the last hour. Try again later, or ask an administrator to reset your password.' : 'Could not send the email: ' + error.message);
   otpType = 'recovery'; show($('codeStep'), true); $('verifyBtn').textContent = 'Continue';
-  loginMsg('', 'If ' + email + ' has a login, a password reset email is on its way. Open the link in it, or enter the code from it below.'); $('code').focus();
+  loginMsg('', 'If ' + email + ' has a login, a password reset email is on its way. Open the link in it on this device. If the email shows a code, you can enter that below instead.'); $('code').focus();
 });
 $('verifyBtn').addEventListener('click', async () => {
   const token = $('code').value.replace(/\s/g, '');
