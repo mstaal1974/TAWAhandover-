@@ -525,6 +525,22 @@ begin
     'side', p_side, 'admin', coalesce(p_admin, false), 'previous_side', t.side, 'previous_admin', t.is_admin));
 end $$;
 
+-- An administrator sets or corrects another person's display name.
+create or replace function public.set_user_name(p_user uuid, p_name text) returns void
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles := public._require_user(); t public.profiles;
+begin
+  if not p.is_admin then raise exception 'Only an administrator can change another person''s name.'; end if;
+  select * into t from public.profiles where id = p_user;
+  if t.id is null then raise exception 'Unknown person.'; end if;
+  if nullif(btrim(p_name), '') is null then raise exception 'Enter a name.'; end if;
+  if t.full_name is not distinct from btrim(p_name) then return; end if;
+  update public.profiles set full_name = btrim(p_name) where id = p_user;
+  insert into public.audit_log (actor, actor_email, action, details)
+  values (p.id, p.email, 'set_user_name', jsonb_build_object(
+    'user', p_user, 'user_email', t.email, 'from', t.full_name, 'to', btrim(p_name)));
+end $$;
+
 -- The assignee confirms they have accepted an item. Only they can do it.
 create or replace function public.accept_assignment(p_item text) returns void
 language plpgsql security definer set search_path = public as $$
@@ -629,6 +645,7 @@ revoke all on function public.reopen_item(text, text) from public, anon;
 revoke all on function public.complete_item(text, text, text, text, text) from public, anon;
 revoke all on function public.uncomplete_item(text, text) from public, anon;
 revoke all on function public.set_my_name(text) from public, anon;
+revoke all on function public.set_user_name(uuid, text) from public, anon;
 revoke all on function public._guard(text, text) from public, anon, authenticated;
 revoke all on function public.claim_admin() from public, anon;
 revoke all on function public.set_user_role(uuid, text, boolean) from public, anon;
@@ -649,6 +666,7 @@ grant execute on function public.reopen_item(text, text) to authenticated;
 grant execute on function public.complete_item(text, text, text, text, text) to authenticated;
 grant execute on function public.uncomplete_item(text, text) to authenticated;
 grant execute on function public.set_my_name(text) to authenticated;
+grant execute on function public.set_user_name(uuid, text) to authenticated;
 grant execute on function public.claim_admin() to authenticated;
 grant execute on function public.set_user_role(uuid, text, boolean) to authenticated;
 grant execute on function public.accept_assignment(text) to authenticated;

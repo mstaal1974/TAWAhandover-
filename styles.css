@@ -177,3 +177,4 @@ table.audit select{font:inherit;font-size:.87rem;color:var(--fg);background:var(
 .tabs{min-width:0;max-width:100%}
 .tabs .chipbtn{max-width:100%}
 @media (max-width:760px){.areahead .tally{white-space:normal}}
+.editname{margin-left:8px;font-size:.85rem}
