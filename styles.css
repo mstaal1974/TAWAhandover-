@@ -212,3 +212,6 @@ table.audit select{font:inherit;font-size:.87rem;color:var(--fg);background:var(
 @keyframes flash{0%,40%{background:var(--warn-bg)}100%{background:transparent}}
 @media (prefers-reduced-motion:reduce){.item.flash{animation:none;outline:2px solid var(--accent)}}
 @media (max-width:760px){#calGrid{display:none}#calAgenda{display:flex}}
+.cchip.movable{cursor:grab}
+.cchip.dragging{opacity:.4}
+.cday.over{outline:2px dashed var(--accent);outline-offset:-2px;background:var(--sunk)}

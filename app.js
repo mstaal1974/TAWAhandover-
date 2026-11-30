@@ -732,7 +732,35 @@ function calChip(e, withDate) {
     h('span', { class: 'ckind', text: (e.type === 'remind' ? 'Reminder' : e.type === 'follow' ? (e.freq === 'once' ? 'Follow-up' : 'Recurring') : 'Due') + ' · ' + shortName(e.person) }),
     h('span', { class: 'ctext', text: it.body || e.id }));
   if (col) chip.style.setProperty('--pc', col);
+  // Dated entries can be dragged to another day; later occurrences of a recurring item
+  // follow its schedule, and the handover team cannot change dates.
+  if (!withDate && !e.projected && !restricted()) {
+    chip.draggable = true; chip.classList.add('movable');
+    chip.addEventListener('dragstart', ev => { calDrag = e; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', e.id); chip.classList.add('dragging'); });
+    chip.addEventListener('dragend', () => { calDrag = null; chip.classList.remove('dragging'); for (const c of document.querySelectorAll('.cday.over')) c.classList.remove('over'); });
+  }
   return chip;
+}
+
+// Move a dated entry to another day, through the same audited functions as the forms.
+let calDrag = null;
+async function moveDate(e, date) {
+  if (!e || e.date === date) return;
+  let res;
+  if (e.type === 'due') {
+    const g = assigned.get(e.id) || {};
+    res = await sb.rpc('assign_item', { p_item: e.id, p_assignee: g.assigned_to || null, p_due: date });
+  } else {
+    const f = follow.get(e.id); if (!f) return;
+    let due = f.due_date, rem = f.remind_on;
+    if (e.type === 'follow') {                    // keep the same number of days between reminder and due date
+      const gap = Math.round((new Date(f.due_date + 'T00:00') - new Date(f.remind_on + 'T00:00')) / 86400000);
+      due = date; rem = addDays(date, -gap);
+    } else rem = date;
+    res = await sb.rpc('set_followup', { p_item: e.id, p_frequency: f.frequency, p_due: due, p_remind: rem, p_note: f.note || null });
+  }
+  notice(res.error ? 'The date could not be changed: ' + res.error.message : '');
+  await load();
 }
 
 function renderCalendar() {
@@ -756,8 +784,12 @@ function renderCalendar() {
   const grid = [];
   for (let i = 0; i < cells; i++) {
     const date = ymd(calY, calM, 1 - lead + i), d = Number(date.slice(8)), inMonth = date.slice(0, 7) === ymd(calY, calM, 1).slice(0, 7);
-    grid.push(h('div', { class: 'cday' + (inMonth ? '' : ' out') + (date === t ? ' today' : '') + (i % 7 > 4 ? ' wkend' : '') },
-      h('div', { class: 'cnum', text: String(d) }), (byDay.get(date) || []).map(e => calChip(e, false))));
+    const cell = h('div', { class: 'cday' + (inMonth ? '' : ' out') + (date === t ? ' today' : '') + (i % 7 > 4 ? ' wkend' : '') },
+      h('div', { class: 'cnum', text: String(d) }), (byDay.get(date) || []).map(e => calChip(e, false)));
+    cell.addEventListener('dragover', ev => { if (calDrag) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move'; cell.classList.add('over'); } });
+    cell.addEventListener('dragleave', ev => { if (!cell.contains(ev.relatedTarget)) cell.classList.remove('over'); });
+    cell.addEventListener('drop', ev => { ev.preventDefault(); cell.classList.remove('over'); const e = calDrag; calDrag = null; moveDate(e, date); });
+    grid.push(cell);
   }
   $('calGrid').replaceChildren(...head, ...grid);
   const inMonthEvs = evs.filter(e => e.date.slice(0, 7) === ymd(calY, calM, 1).slice(0, 7));
