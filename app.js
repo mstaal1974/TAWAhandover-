@@ -5,7 +5,8 @@
 const cfg = window.TAWA_CONFIG || {};
 const BUCKET = 'handover-files';
 const KIND = { A: 'Action', I: 'Inform', C: 'Critical' };
-const ACTION = { sign_off: 'Signed off', attach: 'Attached', reopen: 'Reopened', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
+const STAGE1 = 'James / Matt', STAGE2 = 'ABC';   // column headings: completed by, checked by
+const ACTION = { sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
 const $ = id => document.getElementById(id);
 
 function h(tag, props, ...kids) {
@@ -38,7 +39,8 @@ const signoffs = new Map();        // item id -> signoff
 const evidence = new Map();        // item id -> [evidence]
 const people = new Map();          // user id -> profile
 const assigned = new Map();        // item id -> assignment
-let filter = 'all', built = false, hasAssign = false;
+const completed = new Map();       // item id -> completion (stage 1)
+let filter = 'all', built = false, hasAssign = false, hasStages = false;
 
 const nameOf = id => { if (!id) return 'the original handover document'; const p = people.get(id); return p ? (p.full_name ? p.full_name + ' (' + p.email + ')' : p.email) : 'Unknown user'; };
 
@@ -106,17 +108,19 @@ function renderWho() {
 
 // ---- data -------------------------------------------------------------
 async function load() {
-  const [a, i, e, s, p, g] = await Promise.all([
+  const [a, i, e, s, p, g, c] = await Promise.all([
     sb.from('areas').select('*').order('sort'),
     sb.from('items').select('*').order('sort'),
     sb.from('evidence').select('*').order('created_at', { ascending: true, nullsFirst: true }),
     sb.from('signoffs').select('*'),
     sb.from('profiles').select('id,email,full_name'),
     sb.from('assignments').select('*'),
+    sb.from('completions').select('*'),
   ]);
   const err = a.error || i.error || e.error || s.error || p.error;
   if (err) { notice('Could not load the checklist: ' + err.message); return; }
   // Assignments arrive with a later schema version; the rest still works without them.
+  completed.clear(); hasStages = !c.error; if (hasStages) for (const x of c.data) completed.set(x.item_id, x);
   assigned.clear(); hasAssign = !g.error; if (hasAssign) for (const x of g.data) assigned.set(x.item_id, x);
   people.clear(); for (const x of p.data) people.set(x.id, x);
   signoffs.clear(); for (const x of s.data) signoffs.set(x.item_id, x);
@@ -142,7 +146,8 @@ function build() {
     const ref = Array.isArray(a.ref) ? a.ref : [];
     a.el = h('section', { class: 'area' },
       h('div', { class: 'areahead' }, h('h2', null, h('span', { text: a.n }), a.title), a.tally),
-      ref.length ? h('div', { class: 'ref' }, ref.map(r => typeof r === 'string' ? h('div', { text: r }) : h('div', { class: 'flag', text: r.flag }))) : null);
+      ref.length ? h('div', { class: 'ref' }, ref.map(r => typeof r === 'string' ? h('div', { text: r }) : h('div', { class: 'flag', text: r.flag }))) : null,
+      h('div', { class: 'colhead', 'aria-hidden': 'true' }, h('span', { text: 'Item' }), h('span', null, h('b', { text: STAGE1 }), ' completed'), h('span', null, h('b', { text: STAGE2 }), ' checked')));
     const byName = new Map();
     for (const it of items.filter(x => x.area === a.n)) {
       let g = byName.get(it.grp);
@@ -150,11 +155,13 @@ function build() {
         g = { t: it.grp, ids: [], el: h('div', { class: 'group' }, h('h3', { text: it.grp }), it.grp_note ? h('div', { class: 'gnote', text: it.grp_note }) : null) };
         byName.set(it.grp, g); a.groups.push(g); a.el.append(g.el);
       }
-      const r = { kind: it.kind, mark: h('span', { class: 'mark', 'aria-hidden': 'true' }), tags: h('div', { class: 'tags' }), asg: h('div', { class: 'asg' }), sig: h('div', { class: 'sig' }), ev: h('ul', { class: 'ev' }), acts: h('div', { class: 'acts' }), slot: h('div') };
+      const r = { kind: it.kind, c1: h('div', { class: 'stage' }), c2: h('div', { class: 'stage' }), tags: h('div', { class: 'tags' }), asg: h('div', { class: 'asg' }), sig: h('div', { class: 'sig' }), ev: h('ul', { class: 'ev' }), acts: h('div', { class: 'acts' }), slot: h('div') };
       r.el = h('div', { class: 'item' },
-        h('div', { class: 'top' }, r.mark, h('div', { class: 'txt' }, h('div', { class: 't', text: it.body }), detailNode(it.detail),
-          it.created_by ? h('div', { class: 'hint', text: 'Added by ' + nameOf(it.created_by) + ' · ' + fmt(it.created_at) }) : null, r.tags)),
-        h('div', { class: 'below' }, r.asg, r.sig, r.ev, r.acts, r.slot));
+        h('div', { class: 'main' },
+          h('div', { class: 'txt' }, h('div', { class: 't', text: it.body }), detailNode(it.detail),
+            it.created_by ? h('div', { class: 'hint', text: 'Added by ' + nameOf(it.created_by) + ' · ' + fmt(it.created_at) }) : null, r.tags),
+          h('div', { class: 'below' }, r.asg, r.ev, r.acts)),
+        r.c1, r.c2, r.slot);
       rows.set(it.id, r); a.ids.push(it.id); g.ids.push(it.id); g.el.append(r.el);
     }
     a.addSlot = h('div');
@@ -162,7 +169,7 @@ function build() {
     root.append(a.el);
   }
   $('nAll').textContent = rows.size;
-  const defs = [['all', 'All'], ['open', 'Open'], ['done', 'Signed off'], ['A', 'Actions'], ['C', 'Critical'], ['I', 'Inform'], ['mine', 'Assigned to me'], ['overdue', 'Overdue']];
+  const defs = [['all', 'All'], ['todo', 'To complete'], ['tocheck', 'Awaiting ABC check'], ['done', 'ABC checked'], ['A', 'Actions'], ['C', 'Critical'], ['I', 'Inform'], ['mine', 'Assigned to me'], ['overdue', 'Overdue']];
   $('filters').replaceChildren(...defs.map(([k, l]) => h('button', { class: 'chipbtn', type: 'button', 'aria-pressed': k === filter ? 'true' : 'false', 'data-f': k, text: l, onclick: () => {
     filter = k; for (const b of $('filters').children) b.setAttribute('aria-pressed', b.dataset.f === k ? 'true' : 'false'); applyFilter();
   } })));
@@ -176,50 +183,65 @@ async function openFile(path) {
 
 function evLine(e) {
   const li = h('li');
-  if (e.kind === 'reopen') li.append(h('div', null, h('strong', { text: 'Reopened: ' }), e.note || ''));
+  if (e.kind === 'reopen') li.append(h('div', null, h('strong', { text: 'ABC check reopened: ' }), e.note || ''));
+  else if (e.kind === 'uncomplete') li.append(h('div', null, h('strong', { text: 'Completion undone: ' }), e.note || ''));
   else if (e.note) li.append(h('div', { text: e.note }));
   if (e.location) li.append(h('div', null, isHttps(e.location) ? h('a', { href: e.location.trim(), target: '_blank', rel: 'noopener', text: e.location.trim() }) : h('span', { text: 'Location: ' + e.location })));
   if (e.file_path) li.append(h('div', null, h('button', { class: 'linkbtn', type: 'button', text: 'File: ' + (e.file_name || 'attachment'), onclick: () => openFile(e.file_path) })));
-  li.append(h('div', { class: 'meta', text: e.created_by ? nameOf(e.created_by) + ' · ' + fmt(e.created_at) : 'From the original handover document' }));
+  const what = { sign: 'ABC check · ', complete: 'Completion · ' }[e.kind] || '';
+  li.append(h('div', { class: 'meta', text: what + (e.created_by ? nameOf(e.created_by) + ' · ' + fmt(e.created_at) : 'From the original handover document') }));
   return li;
 }
 
-const isLate = id => { const g = assigned.get(id); return !!(g && g.due_date && !signoffs.has(id) && g.due_date < today()); };
+const isLate = id => { const g = assigned.get(id); return !!(g && g.due_date && !signoffs.has(id) && !completed.has(id) && g.due_date < today()); };
+
+// One sign-off column cell: who and when, or the button to do it.
+function stageCell(el, label, rec, by, at, doText, onDo, undoText, onUndo) {
+  el.classList.toggle('on', !!rec);
+  el.replaceChildren(...[
+    h('div', { class: 'stagelabel', text: label }),
+    rec ? h('div', { class: 'stagewho' }, h('span', { class: 'tick', 'aria-hidden': 'true', text: '✓' }), by ? nameOf(by) : 'Handover document') : null,
+    rec && at ? h('div', { class: 'stagewhen', text: fmt(at) }) : null,
+    !rec && onDo ? h('button', { class: 'btn primary', type: 'button', text: doText, onclick: onDo }) : null,
+    rec && onUndo ? h('button', { class: 'linkbtn', type: 'button', text: undoText, onclick: onUndo }) : null,
+  ].filter(Boolean));
+}
 
 function renderItem(id) {
-  const r = rows.get(id), s = signoffs.get(id), ev = evidence.get(id) || [];
+  const r = rows.get(id), s = signoffs.get(id), c = completed.get(id), ev = evidence.get(id) || [];
   r.el.classList.toggle('done', !!s);
-  r.mark.textContent = s ? '✓' : '';
   r.tags.replaceChildren(...[h('span', { class: 'tag ' + r.kind, text: KIND[r.kind] }),
-    s ? h('span', { class: 'tag done', text: 'Signed off' }) : ev.length ? h('span', { class: 'tag prog', text: 'In progress' }) : null].filter(Boolean));
+    s ? h('span', { class: 'tag done', text: 'ABC checked' }) : c ? h('span', { class: 'tag prog', text: 'Awaiting ABC check' }) : ev.length ? h('span', { class: 'tag prog', text: 'In progress' }) : null].filter(Boolean));
   const g = assigned.get(id), late = isLate(id);
   r.asg.replaceChildren(...(g ? [
     g.assigned_to ? h('span', null, 'Assigned to ', h('b', { text: nameOf(g.assigned_to) })) : h('span', { text: 'Unassigned' }),
     g.due_date ? h('span', { class: late ? 'late' : '' , text: ' · Complete by ' + fmtDay(g.due_date) + (late ? ' (overdue)' : '') }) : null,
   ].filter(Boolean) : []));
   show(r.asg, !!g);
-  show(r.sig, !!s);
-  if (s) r.sig.textContent = s.signed_by ? 'Signed off by ' + nameOf(s.signed_by) + ' · ' + fmt(s.signed_at) : 'Recorded as actioned in the original handover document (no named sign-off)';
+  show(r.c1, hasStages);
+  if (hasStages) stageCell(r.c1, STAGE1 + ' completed', c, c && c.completed_by, c && c.completed_at,
+    'Mark completed…', () => openForm(id, 'complete'), 'Undo…', s ? null : () => openForm(id, 'undo'));
+  stageCell(r.c2, STAGE2 + ' checked', s, s && s.signed_by, s && s.signed_at,
+    'ABC check…', () => openForm(id, 'sign'), 'Reopen…', () => openForm(id, 'reopen'));
   r.ev.replaceChildren(...ev.map(evLine)); show(r.ev, ev.length > 0);
   r.acts.replaceChildren(...[
-    !s && h('button', { class: 'btn primary', type: 'button', text: 'Sign off…', onclick: () => openForm(id, 'sign') }),
     h('button', { class: 'btn', type: 'button', text: 'Attach note, link or file…', onclick: () => openForm(id, 'attach') }),
     hasAssign && h('button', { class: 'btn', type: 'button', text: assigned.has(id) ? 'Change assignment…' : 'Assign…', onclick: () => openAssign(id) }),
-    s && h('button', { class: 'btn', type: 'button', text: 'Reopen…', onclick: () => openForm(id, 'reopen') }),
   ].filter(Boolean));
 }
 
 function renderAll() {
-  let done = 0;
-  for (const id of rows.keys()) renderItem(id);
-  for (const a of areas) { const d = a.ids.filter(i => signoffs.has(i)).length; done += d; a.tally.textContent = d + ' of ' + a.ids.length + ' signed off'; }
+  let done = 0, comp = 0;
+  for (const id of rows.keys()) { renderItem(id); if (completed.has(id)) comp++; }
+  $('nComp').textContent = comp;
+  for (const a of areas) { const d = a.ids.filter(i => signoffs.has(i)).length; done += d; a.tally.textContent = a.ids.filter(i => completed.has(i)).length + ' completed · ' + d + ' ABC checked · of ' + a.ids.length; }
   $('nDone').textContent = done;
   $('barFill').style.width = (rows.size ? done / rows.size * 100 : 0) + '%';
   applyFilter();
 }
 
 function applyFilter() {
-  const vis = id => { const d = signoffs.has(id); return filter === 'all' || (filter === 'open' && !d) || (filter === 'done' && d) || filter === rows.get(id).kind
+  const vis = id => { const d = signoffs.has(id), c = completed.has(id); return filter === 'all' || (filter === 'todo' && !c && !d) || (filter === 'tocheck' && c && !d) || (filter === 'done' && d) || filter === rows.get(id).kind
     || (filter === 'mine' && (assigned.get(id) || {}).assigned_to === me.id) || (filter === 'overdue' && isLate(id)); };
   for (const a of areas) {
     let any = false;
@@ -230,20 +252,21 @@ function applyFilter() {
 
 // ---- sign off / attach / reopen ----------------------------------------
 function openForm(id, mode) {
-  const r = rows.get(id);
-  const note = h('textarea', { rows: '3', placeholder: mode === 'reopen' ? 'Why is this being reopened?' : 'What was done, or what the next person needs to know' });
+  const r = rows.get(id), reason = mode === 'reopen' || mode === 'undo';
+  const note = h('textarea', { rows: '3', placeholder: reason ? 'Why is this being ' + (mode === 'undo' ? 'undone?' : 'reopened?') : 'What was done, or what the next person needs to know' });
   const loc = h('input', { type: 'text', placeholder: 'https://… or SharePoint > Library > Folder > File' });
   const file = h('input', { type: 'file' });
   const err = h('div', { class: 'err', role: 'alert' }); err.hidden = true;
   const p = people.get(me.id);
-  const label = mode === 'sign' ? 'Sign off as ' + ((p && p.full_name) || me.email) : mode === 'reopen' ? 'Reopen item' : 'Save attachment';
+  const as = ' as ' + ((p && p.full_name) || me.email);
+  const label = mode === 'sign' ? 'ABC check' + as : mode === 'complete' ? 'Mark completed' + as : mode === 'reopen' ? 'Reopen ABC check' : mode === 'undo' ? 'Undo completion' : 'Save attachment';
   const submit = h('button', { class: 'btn primary', type: 'submit', text: label, disabled: true });
-  const check = () => { submit.disabled = !(note.value.trim() || (mode !== 'reopen' && (loc.value.trim() || file.files.length))); };
+  const check = () => { submit.disabled = !(note.value.trim() || (!reason && (loc.value.trim() || file.files.length))); };
   const f = h('form', { class: 'f', novalidate: true },
-    h('label', null, mode === 'reopen' ? 'Reason (required)' : 'Note', note),
-    mode === 'reopen' ? null : h('label', null, 'Link or file location', loc),
-    mode === 'reopen' ? null : h('label', null, 'Upload a file', file),
-    mode === 'sign' ? h('div', { class: 'hint', text: 'A sign-off needs at least one of the above. Your name and the time are recorded with it.' }) : null,
+    h('label', null, reason ? 'Reason (required)' : 'Note', note),
+    reason ? null : h('label', null, 'Link or file location', loc),
+    reason ? null : h('label', null, 'Upload a file', file),
+    mode === 'sign' || mode === 'complete' ? h('div', { class: 'hint', text: 'This needs at least one of the above. Your name and the time are recorded with it.' }) : null,
     err,
     h('div', { class: 'acts' }, submit, h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => r.slot.replaceChildren() })));
   f.addEventListener('input', check); f.addEventListener('change', check);
@@ -252,7 +275,7 @@ function openForm(id, mode) {
     const fail = m => { err.textContent = m; err.hidden = false; submit.disabled = false; submit.textContent = label; };
     submit.disabled = true; submit.textContent = 'Saving…'; err.hidden = true;
     let res;
-    if (mode === 'reopen') res = await sb.rpc('reopen_item', { p_item: id, p_reason: note.value });
+    if (reason) res = await sb.rpc(mode === 'undo' ? 'uncomplete_item' : 'reopen_item', { p_item: id, p_reason: note.value });
     else {
       const args = { p_item: id, p_note: note.value.trim() || null, p_location: loc.value.trim() || null, p_file_path: null, p_file_name: null };
       const fl = file.files[0];
@@ -263,7 +286,7 @@ function openForm(id, mode) {
         if (up.error) return fail('The file could not be uploaded (' + up.error.message + '). Nothing was saved.');
         args.p_file_path = path; args.p_file_name = fl.name.slice(0, 200);
       }
-      res = await sb.rpc(mode === 'sign' ? 'sign_off' : 'attach_evidence', args);
+      res = await sb.rpc(mode === 'sign' ? 'sign_off' : mode === 'complete' ? 'complete_item' : 'attach_evidence', args);
     }
     if (res.error) return fail(res.error.message);
     r.slot.replaceChildren();
@@ -336,7 +359,8 @@ async function loadAudit() {
       a.action === 'assign' && (d.assigned_to ? 'To ' + nameOf(d.assigned_to) : 'Unassigned') + (d.due_date ? ' · Complete by ' + fmtDay(d.due_date) : ' · No date'),
       a.action === 'assign' && (d.previous_assigned_to || d.previous_due_date) && 'Was ' + (d.previous_assigned_to ? nameOf(d.previous_assigned_to) : 'unassigned') + (d.previous_due_date ? ', ' + fmtDay(d.previous_due_date) : ''),
       a.action === 'set_name' && (d.from || '(none)') + ' → ' + d.to,
-      a.action === 'reopen' && d.previous_signed_at && 'Was signed off by ' + nameOf(d.previous_signed_by) + ' on ' + fmt(d.previous_signed_at)].filter(Boolean).join(' · ');
+      a.action === 'uncomplete' && d.previous_completed_at && 'Was completed by ' + nameOf(d.previous_completed_by) + ' on ' + fmt(d.previous_completed_at),
+      a.action === 'reopen' && d.previous_signed_at && 'Was ABC checked by ' + nameOf(d.previous_signed_by) + ' on ' + fmt(d.previous_signed_at)].filter(Boolean).join(' · ');
     return h('tr', null,
       h('td', { class: 'when', text: fmt(a.at) }),
       h('td', { text: a.actor ? nameOf(a.actor) : (a.actor_email || 'System') }),

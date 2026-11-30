@@ -60,6 +60,19 @@ create table if not exists public.signoffs (
   source text not null default 'user'
 );
 
+-- Stage 1, "James / Matt completed": the outgoing team marks the item done.
+-- Stage 2, "ABC checked", is the signoffs table above.
+create table if not exists public.completions (
+  item_id text primary key references public.items (id),
+  evidence_id uuid not null references public.evidence (id),
+  completed_by uuid references public.profiles (id),
+  completed_at timestamptz,
+  source text not null default 'user'
+);
+alter table public.evidence drop constraint if exists evidence_kind_check;
+alter table public.evidence add constraint evidence_kind_check
+  check (kind in ('attach', 'sign', 'reopen', 'doc', 'complete', 'uncomplete'));
+
 -- Who an item is assigned to and the date it is to be completed by.
 create table if not exists public.assignments (
   item_id text primary key references public.items (id),
@@ -87,16 +100,33 @@ alter table public.evidence enable row level security;
 alter table public.signoffs enable row level security;
 alter table public.audit_log enable row level security;
 alter table public.assignments enable row level security;
+alter table public.completions enable row level security;
 
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles', 'areas', 'items', 'evidence', 'signoffs', 'audit_log', 'assignments'] loop
+  foreach t in array array['profiles', 'areas', 'items', 'evidence', 'signoffs', 'audit_log', 'assignments', 'completions'] loop
     execute format('drop policy if exists "signed-in read" on public.%I', t);
     execute format('create policy "signed-in read" on public.%I for select to authenticated using (true)', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
     execute format('grant select on public.%I to authenticated', t);
   end loop;
+end $$;
+
+-- Items the handover document marks as actioned were first loaded as sign-offs.
+-- They are the outgoing team's completions, not ABC checks: move them across.
+do $$
+declare n int;
+begin
+  insert into public.completions (item_id, evidence_id, completed_by, completed_at, source)
+  select item_id, evidence_id, null, null, 'handover-doc' from public.signoffs where source = 'handover-doc'
+  on conflict (item_id) do nothing;
+  delete from public.signoffs where source = 'handover-doc';
+  get diagnostics n = row_count;
+  if n > 0 then
+    insert into public.audit_log (action, details) values ('migrate', jsonb_build_object(
+      'note', 'Items marked actioned in the handover document moved from ABC checked to James / Matt completed', 'items', n));
+  end if;
 end $$;
 
 -- A profile row for every login, so sign-offs always resolve to a person.
@@ -182,6 +212,44 @@ begin
   insert into public.audit_log (actor, actor_email, action, item_id, details)
   values (p.id, p.email, 'sign_off', p_item, jsonb_build_object(
     'evidence_id', v_id, 'note', p_note, 'location', p_location, 'file_name', p_file_name));
+  return v_id;
+end $$;
+
+create or replace function public.complete_item(
+  p_item text, p_note text default null, p_location text default null,
+  p_file_path text default null, p_file_name text default null
+) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles := public._require_user(); v_id uuid;
+begin
+  if exists (select 1 from public.completions where item_id = p_item) then
+    raise exception 'This item has already been marked completed.';
+  end if;
+  v_id := public._add_evidence('complete', p_item, p_note, p_location, p_file_path, p_file_name);
+  insert into public.completions (item_id, evidence_id, completed_by, completed_at, source)
+  values (p_item, v_id, p.id, now(), 'user');
+  insert into public.audit_log (actor, actor_email, action, item_id, details)
+  values (p.id, p.email, 'complete', p_item, jsonb_build_object(
+    'evidence_id', v_id, 'note', p_note, 'location', p_location, 'file_name', p_file_name));
+  return v_id;
+end $$;
+
+create or replace function public.uncomplete_item(p_item text, p_reason text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles := public._require_user(); c public.completions; v_id uuid;
+begin
+  if nullif(btrim(p_reason), '') is null then raise exception 'Give a reason for undoing the completion.'; end if;
+  select * into c from public.completions where item_id = p_item;
+  if c.item_id is null then raise exception 'This item is not marked completed.'; end if;
+  if exists (select 1 from public.signoffs where item_id = p_item) then
+    raise exception 'This item has been ABC checked. Reopen the ABC check first.';
+  end if;
+  v_id := public._add_evidence('uncomplete', p_item, p_reason, null, null, null);
+  delete from public.completions where item_id = p_item;
+  insert into public.audit_log (actor, actor_email, action, item_id, details)
+  values (p.id, p.email, 'uncomplete', p_item, jsonb_build_object(
+    'evidence_id', v_id, 'reason', p_reason, 'previous_completed_by', c.completed_by,
+    'previous_completed_at', c.completed_at, 'previous_source', c.source));
   return v_id;
 end $$;
 
@@ -272,12 +340,16 @@ revoke all on function public.handle_new_user() from public, anon, authenticated
 revoke all on function public.attach_evidence(text, text, text, text, text) from public, anon;
 revoke all on function public.sign_off(text, text, text, text, text) from public, anon;
 revoke all on function public.reopen_item(text, text) from public, anon;
+revoke all on function public.complete_item(text, text, text, text, text) from public, anon;
+revoke all on function public.uncomplete_item(text, text) from public, anon;
 revoke all on function public.set_my_name(text) from public, anon;
 revoke all on function public.assign_item(text, uuid, date) from public, anon;
 revoke all on function public.add_item(text, text, text, text, text) from public, anon;
 grant execute on function public.attach_evidence(text, text, text, text, text) to authenticated;
 grant execute on function public.sign_off(text, text, text, text, text) to authenticated;
 grant execute on function public.reopen_item(text, text) to authenticated;
+grant execute on function public.complete_item(text, text, text, text, text) to authenticated;
+grant execute on function public.uncomplete_item(text, text) to authenticated;
 grant execute on function public.set_my_name(text) to authenticated;
 grant execute on function public.assign_item(text, uuid, date) to authenticated;
 grant execute on function public.add_item(text, text, text, text, text) to authenticated;

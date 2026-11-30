@@ -100,3 +100,26 @@ table.audit td.when{white-space:nowrap;font-variant-numeric:tabular-nums}
 form.f select,form.f input[type=date]{font:inherit;font-size:.92rem;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:7px 9px;max-width:100%}
 .addrow{padding:12px 16px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:10px;align-items:flex-start}
 .addrow form.f{align-self:stretch}
+
+/* Wide layout: item | stage 1 column | stage 2 column */
+.wrap{max-width:1280px}
+.colhead,.item{display:grid;grid-template-columns:minmax(0,1fr) 190px 190px;column-gap:16px}
+.colhead{padding:8px 16px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:.74rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.colhead b{color:var(--fg)}
+.item{flex-direction:unset;row-gap:10px;align-items:start}
+.item > .main{display:flex;flex-direction:column;gap:8px;min-width:0}
+.item > div:last-child{grid-column:1 / -1}
+.item > div:last-child:empty{display:none}
+.item .below{margin-left:0}
+.stage{border:1px dashed var(--line);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:4px;align-items:flex-start;font-size:.85rem;min-width:0;overflow-wrap:anywhere}
+.stage.on{border-style:solid;border-color:var(--done);background:var(--done-bg)}
+.stagelabel{display:none;font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.stagewho{font-weight:600;color:var(--done)}
+.stagewho .tick{margin-right:4px}
+.stagewhen{color:var(--muted);font-size:.8rem;font-variant-numeric:tabular-nums}
+@media (max-width:760px){
+  .colhead{display:none}
+  .item{grid-template-columns:1fr 1fr}
+  .item > .main{grid-column:1 / -1}
+  .stagelabel{display:block}
+}

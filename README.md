@@ -4,6 +4,7 @@ A shared handover checklist with a login, backed by Supabase.
 
 - Every person signs in with their own email and password (or an emailed one-time code), so each action is tied to a named account.
 - An item can only be signed off with a note, a link or file location, or an uploaded file. The database enforces this, not just the page.
+- Each item has two sign-off columns: "James / Matt completed" and "ABC checked". Both need evidence and both record who and when.
 - Sign-offs record who and when, using the signed-in account and the server clock.
 - A signed-off item can only be reopened with a reason. The earlier sign-off stays in the history.
 - Every sign-off, attachment, reopen and name change is written to an audit log that cannot be edited or deleted from the app.
@@ -40,7 +41,9 @@ Signed-in users can read every table and write to none of them directly. All cha
 
 | Function | What it does |
 |---|---|
-| `sign_off` | Adds the evidence and the sign-off together. Fails without a note, location or file, or if the item is already signed off. |
+| `complete_item` | Stage 1, "James / Matt completed". Fails without a note, location or file. |
+| `uncomplete_item` | Undoes a completion. Requires a reason, and is blocked once the item is ABC checked. |
+| `sign_off` | Stage 2, "ABC checked". Adds the evidence and the check together. Fails without a note, location or file, or if the item is already checked. |
 | `attach_evidence` | Adds a note, location or file to an item without signing it off. |
 | `add_item` | Adds a new task to an area, recorded against the person who added it. |
 | `assign_item` | Assigns an item to a person and sets the date it is to be completed by. Records the previous assignee and date. |
