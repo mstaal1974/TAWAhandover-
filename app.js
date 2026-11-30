@@ -9,7 +9,7 @@ const STAGE1 = 'James / Matt', STAGE2 = 'ABC';   // column headings: completed b
 const FREQ = { once: 'One-off follow-up', weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly', quarterly: 'Quarterly', halfyearly: 'Every 6 months', yearly: 'Yearly' };
 const PRIORITY = { high: 'High', medium: 'Medium', low: 'Low' };
 const SIDE = { handover: 'Handover team (James / Matt)', abc: 'ABC' };
-const ACTION = { direct_change: 'Direct database change', new_login: 'Login created', set_user_name: 'Changed a person’s name', claim_admin: 'Became administrator', set_role: 'Changed role', accept: 'Accepted assignment', not_applicable: 'Marked not applicable', restore: 'Restored item', final_signoff: 'Final sign-off', reopen_handover: 'Handover reopened', set_priority: 'Changed priority', followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
+const ACTION = { password_changed: 'Changed password', require_password_change: 'Required a password change', direct_change: 'Direct database change', new_login: 'Login created', set_user_name: 'Changed a person’s name', claim_admin: 'Became administrator', set_role: 'Changed role', accept: 'Accepted assignment', not_applicable: 'Marked not applicable', restore: 'Restored item', final_signoff: 'Final sign-off', reopen_handover: 'Handover reopened', set_priority: 'Changed priority', followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
 const $ = id => document.getElementById(id);
 
 function h(tag, props, ...kids) {
@@ -84,6 +84,22 @@ $('verifyBtn').addEventListener('click', async () => {
   if (error) loginMsg('That code did not work. Check it, or request a new one.');
 });
 
+$('pwGate').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const a = $('pw1').value, b = $('pw2').value, err = $('pwErr'), btn = $('pwSave');
+  const fail = m => { err.textContent = m; err.hidden = false; btn.disabled = false; };
+  if (a.length < 10) return fail('Use at least 10 characters.');
+  if (a !== b) return fail('The two passwords do not match.');
+  btn.disabled = true; err.hidden = true;
+  const up = await sb.auth.updateUser({ password: a });
+  if (up.error) return fail(/different from the old/i.test(up.error.message) ? 'Choose a password different from the one you were given.' : up.error.message);
+  const done = await sb.rpc('password_changed');
+  if (done.error) return fail(done.error.message);
+  $('pw1').value = $('pw2').value = ''; btn.disabled = false;
+  await load();
+});
+$('pwOut').addEventListener('click', () => sb.auth.signOut());
+
 function renderWho() {
   const w = $('who'); w.replaceChildren();
   if (!me) return;
@@ -109,6 +125,7 @@ function renderWho() {
       save.disabled = true;
       const { error } = await sb.auth.updateUser({ password: input.value });
       if (error) { save.disabled = false; return notice(error.message); }
+      await sb.rpc('password_changed');   // records the change in the audit log
       notice('Password saved. Use it with your email next time you sign in.'); renderWho();
     } });
     w.replaceChildren(h('span', { class: 'inline' }, input, save, h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: renderWho })));
@@ -147,6 +164,10 @@ async function load() {
   evidence.clear(); for (const x of e.data) { if (!evidence.has(x.item_id)) evidence.set(x.item_id, []); evidence.get(x.item_id).push(x); }
   if (!built || i.data.length !== items.length || a.data.length !== areas.length) { areas = a.data; items = i.data; build(); }
   notice("");
+  // A new login must set its own password before it can see or do anything else.
+  const gate = !!my().must_change_password;
+  show($('pwGate'), gate); show($('appBody'), !gate);
+  if (gate) { renderWho(); $('pw1').focus(); return; }
   if (!items.length) notice('Signed in, but the checklist is empty. Run the seed SQL file in Supabase to load the items.');
   renderWho(); renderAll();
   renderFollow(); renderBoard(); renderPeople(); renderClose(); renderCalendar();
@@ -535,6 +556,8 @@ async function loadAudit() {
       a.action === 'restore' && d.previous_reason && 'Was not applicable: ' + d.previous_reason,
       a.action === 'direct_change' && 'Table: ' + d.table + ' · ' + d.operation + (d.rows ? ' of ' + d.rows + ' row(s)' : '') + ' · made outside the app as ' + d.database_user,
       a.action === 'new_login' && (d.user_email || ''),
+      a.action === 'require_password_change' && (d.user_email || ''),
+      a.action === 'password_changed' && (d.required ? 'Required change at first sign-in' : 'Changed by choice'),
       a.action === 'set_user_name' && (d.user_email || '') + ': ' + (d.from || '(none)') + ' → ' + d.to,
       a.action === 'set_name' && (d.from || '(none)') + ' → ' + d.to,
       a.action === 'uncomplete' && d.previous_completed_at && 'Was completed by ' + nameOf(d.previous_completed_by) + ' on ' + fmt(d.previous_completed_at),
@@ -628,7 +651,14 @@ function renderPeople() {
     };
     showName();
     return h('tr', null, nameCell, h('td', { text: p.email }),
-      h('td', null, admin ? side : (SIDE[p.side] || 'No role')), h('td', null, admin ? adm : (p.is_admin ? 'Yes' : '')));
+      h('td', null, admin ? side : (SIDE[p.side] || 'No role')), h('td', null, admin ? adm : (p.is_admin ? 'Yes' : '')),
+      h('td', null, !('must_change_password' in p) ? '' : p.must_change_password ? 'Must set a new password at next sign-in'
+        : admin && p.id !== me.id ? h('button', { class: 'linkbtn', type: 'button', text: 'Require a new password', onclick: async ev => {
+            ev.target.disabled = true;
+            const { error } = await sb.rpc('require_password_change', { p_user: p.id });
+            if (error) notice(error.message); else notice('');
+            await load();
+          } }) : 'Set'));
   }));
 }
 $('claimBtn').addEventListener('click', async () => {

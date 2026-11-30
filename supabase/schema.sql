@@ -106,6 +106,17 @@ create table if not exists public.closeout (
   signed_at timestamptz
 );
 
+-- New logins must set their own password before they can do anything. The starting
+-- password's hash is remembered privately so the change can be verified, not just claimed.
+alter table public.profiles add column if not exists must_change_password boolean not null default false;
+create table if not exists public.password_baseline (
+  user_id uuid primary key references public.profiles (id),
+  baseline text,
+  set_at timestamptz not null default now()
+);
+alter table public.password_baseline enable row level security;
+revoke all on public.password_baseline from anon, authenticated;
+
 -- Priority of an item: high, medium or low. No row means no priority set.
 create table if not exists public.priorities (
   item_id text primary key references public.items (id),
@@ -182,9 +193,11 @@ create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
   perform set_config('tawa.bulk', '1', true);
-  insert into public.profiles (id, email, full_name)
-  values (new.id, new.email, nullif(btrim(new.raw_user_meta_data ->> 'full_name'), ''))
+  insert into public.profiles (id, email, full_name, must_change_password)
+  values (new.id, new.email, nullif(btrim(new.raw_user_meta_data ->> 'full_name'), ''), true)
   on conflict (id) do nothing;
+  insert into public.password_baseline (user_id, baseline) values (new.id, new.encrypted_password)
+  on conflict (user_id) do nothing;
   insert into public.audit_log (action, details) values ('new_login', jsonb_build_object('user', new.id, 'user_email', new.email));
   return new;
 end $$;
@@ -205,6 +218,9 @@ declare p public.profiles;
 begin
   select * into p from public.profiles where id = auth.uid();
   if p.id is null then raise exception 'You must be signed in.'; end if;
+  if p.must_change_password then
+    raise exception 'Set your own password before making changes. Sign in again if you do not see the prompt.';
+  end if;
   return p;
 end $$;
 
@@ -545,6 +561,45 @@ begin
     'side', p_side, 'admin', coalesce(p_admin, false), 'previous_side', t.side, 'previous_admin', t.is_admin));
 end $$;
 
+-- Called by the app after a password change. When a change is required, it checks that
+-- the stored password really is different from the starting one before lifting the block.
+create or replace function public.password_changed() returns void
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles; cur text; base text;
+begin
+  select * into p from public.profiles where id = auth.uid();
+  if p.id is null then raise exception 'You must be signed in.'; end if;
+  if p.must_change_password then
+    select encrypted_password into cur from auth.users where id = p.id;
+    select baseline into base from public.password_baseline where user_id = p.id;
+    if coalesce(cur, '') = '' or cur is not distinct from base then
+      raise exception 'Your password has not been changed yet.';
+    end if;
+    update public.profiles set must_change_password = false where id = p.id;
+    delete from public.password_baseline where user_id = p.id;
+  end if;
+  insert into public.audit_log (actor, actor_email, action, details)
+  values (p.id, p.email, 'password_changed', jsonb_build_object('required', p.must_change_password));
+end $$;
+
+-- An administrator makes a person set a new password at their next sign-in, for example
+-- after resetting it for them in Supabase.
+create or replace function public.require_password_change(p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles := public._require_user(); t public.profiles; cur text;
+begin
+  if not p.is_admin then raise exception 'Only an administrator can require a password change.'; end if;
+  select * into t from public.profiles where id = p_user;
+  if t.id is null then raise exception 'Unknown person.'; end if;
+  if t.must_change_password then return; end if;
+  select encrypted_password into cur from auth.users where id = p_user;
+  insert into public.password_baseline (user_id, baseline, set_at) values (p_user, cur, now())
+  on conflict (user_id) do update set baseline = excluded.baseline, set_at = excluded.set_at;
+  update public.profiles set must_change_password = true where id = p_user;
+  insert into public.audit_log (actor, actor_email, action, details)
+  values (p.id, p.email, 'require_password_change', jsonb_build_object('user', p_user, 'user_email', t.email));
+end $$;
+
 -- An administrator sets or corrects another person's display name.
 create or replace function public.set_user_name(p_user uuid, p_name text) returns void
 language plpgsql security definer set search_path = public as $$
@@ -665,6 +720,8 @@ revoke all on function public.reopen_item(text, text) from public, anon;
 revoke all on function public.complete_item(text, text, text, text, text) from public, anon;
 revoke all on function public.uncomplete_item(text, text) from public, anon;
 revoke all on function public.set_my_name(text) from public, anon;
+revoke all on function public.password_changed() from public, anon;
+revoke all on function public.require_password_change(uuid) from public, anon;
 revoke all on function public.set_user_name(uuid, text) from public, anon;
 revoke all on function public._guard(text, text) from public, anon, authenticated;
 revoke all on function public._not_handover() from public, anon, authenticated;
@@ -687,6 +744,8 @@ grant execute on function public.reopen_item(text, text) to authenticated;
 grant execute on function public.complete_item(text, text, text, text, text) to authenticated;
 grant execute on function public.uncomplete_item(text, text) to authenticated;
 grant execute on function public.set_my_name(text) to authenticated;
+grant execute on function public.password_changed() to authenticated;
+grant execute on function public.require_password_change(uuid) to authenticated;
 grant execute on function public.set_user_name(uuid, text) to authenticated;
 grant execute on function public.claim_admin() to authenticated;
 grant execute on function public.set_user_role(uuid, text, boolean) to authenticated;
