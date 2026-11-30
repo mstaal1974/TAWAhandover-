@@ -9,7 +9,7 @@ const STAGE1 = 'James / Matt', STAGE2 = 'ABC';   // column headings: completed b
 const FREQ = { once: 'One-off follow-up', weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly', quarterly: 'Quarterly', halfyearly: 'Every 6 months', yearly: 'Yearly' };
 const PRIORITY = { high: 'High', medium: 'Medium', low: 'Low' };
 const SIDE = { handover: 'Handover team (James / Matt)', abc: 'ABC' };
-const ACTION = { claim_admin: 'Became administrator', set_role: 'Changed role', accept: 'Accepted assignment', not_applicable: 'Marked not applicable', restore: 'Restored item', final_signoff: 'Final sign-off', reopen_handover: 'Handover reopened', set_priority: 'Changed priority', followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
+const ACTION = { set_user_name: 'Changed a person’s name', claim_admin: 'Became administrator', set_role: 'Changed role', accept: 'Accepted assignment', not_applicable: 'Marked not applicable', restore: 'Restored item', final_signoff: 'Final sign-off', reopen_handover: 'Handover reopened', set_priority: 'Changed priority', followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
 const $ = id => document.getElementById(id);
 
 function h(tag, props, ...kids) {
@@ -529,6 +529,7 @@ async function loadAudit() {
       a.action === 'assign' && (d.previous_assigned_to || d.previous_due_date) && 'Was ' + (d.previous_assigned_to ? nameOf(d.previous_assigned_to) : 'unassigned') + (d.previous_due_date ? ', ' + fmtDay(d.previous_due_date) : ''),
       a.action === 'set_role' && (d.user_email || '') + ': ' + (SIDE[d.side] || 'no role') + (d.admin ? ', administrator' : '') + ' (was ' + (SIDE[d.previous_side] || 'no role') + (d.previous_admin ? ', administrator' : '') + ')',
       a.action === 'restore' && d.previous_reason && 'Was not applicable: ' + d.previous_reason,
+      a.action === 'set_user_name' && (d.user_email || '') + ': ' + (d.from || '(none)') + ' → ' + d.to,
       a.action === 'set_name' && (d.from || '(none)') + ' → ' + d.to,
       a.action === 'uncomplete' && d.previous_completed_at && 'Was completed by ' + nameOf(d.previous_completed_by) + ' on ' + fmt(d.previous_completed_at),
       a.action === 'reopen' && d.previous_signed_at && 'Was ABC checked by ' + nameOf(d.previous_signed_by) + ' on ' + fmt(d.previous_signed_at)].filter(Boolean).join(' · ');
@@ -602,7 +603,23 @@ function renderPeople() {
       await load();
     };
     side.addEventListener('change', save); adm.addEventListener('change', save);
-    return h('tr', null, h('td', { text: (p.full_name || '(no name yet)') + (p.id === me.id ? ' (you)' : '') }), h('td', { text: p.email }),
+    const nameCell = h('td');
+    const showName = () => nameCell.replaceChildren((p.full_name || '(no name yet)') + (p.id === me.id ? ' (you)' : ''),
+      admin ? h('button', { class: 'linkbtn editname', type: 'button', text: p.full_name ? 'Change' : 'Add name', onclick: editName }) : '');
+    const editName = () => {
+      const input = h('input', { type: 'text', value: p.full_name || '', placeholder: 'Full name', 'aria-label': 'Name for ' + p.email });
+      const ok = h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: async () => {
+        if (!input.value.trim()) return notice('Enter a name.');
+        ok.disabled = true;
+        const { error } = await sb.rpc('set_user_name', { p_user: p.id, p_name: input.value });
+        if (error) { ok.disabled = false; return notice(error.message); }
+        notice(''); await load();
+      } });
+      nameCell.replaceChildren(h('span', { class: 'inline' }, input, ok, h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: showName })));
+      input.focus();
+    };
+    showName();
+    return h('tr', null, nameCell, h('td', { text: p.email }),
       h('td', null, admin ? side : (SIDE[p.side] || 'No role')), h('td', null, admin ? adm : (p.is_admin ? 'Yes' : '')));
   }));
 }

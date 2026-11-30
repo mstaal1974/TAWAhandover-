@@ -54,6 +54,7 @@ Signed-in users can read every table and write to none of them directly. All cha
 | `followup_done` | Records a follow-up as done (note required) and moves a recurring item to its next due date. |
 | `clear_followup` | Removes the flag. Requires a reason. |
 | `claim_admin`, `set_user_role` | The first administrator claims the role, then sets each person's side (handover team or ABC) and who else is an administrator. |
+| `set_user_name` | An administrator sets or corrects another person's display name. Records the old and new name. |
 | `accept_assignment` | The person an item is assigned to confirms they accept it. Only they can. |
 | `mark_not_applicable`, `restore_item` | The ABC side or an administrator closes an item as not applicable, or restores it. Both need a reason. |
 | `final_signoff`, `reopen_handover` | An administrator closes the whole handover once every item is ABC checked or not applicable, which locks sign-off changes; reopening needs a reason. |
