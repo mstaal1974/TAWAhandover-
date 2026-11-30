@@ -85,6 +85,14 @@ create table if not exists public.followups (
   constraint followup_reminder_before_due check (remind_on <= due_date)
 );
 
+-- Priority of an item: high, medium or low. No row means no priority set.
+create table if not exists public.priorities (
+  item_id text primary key references public.items (id),
+  priority text not null check (priority in ('high', 'medium', 'low')),
+  set_by uuid references public.profiles (id),
+  set_at timestamptz
+);
+
 -- Who an item is assigned to and the date it is to be completed by.
 create table if not exists public.assignments (
   item_id text primary key references public.items (id),
@@ -114,11 +122,12 @@ alter table public.audit_log enable row level security;
 alter table public.assignments enable row level security;
 alter table public.completions enable row level security;
 alter table public.followups enable row level security;
+alter table public.priorities enable row level security;
 
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles', 'areas', 'items', 'evidence', 'signoffs', 'audit_log', 'assignments', 'completions', 'followups'] loop
+  foreach t in array array['profiles', 'areas', 'items', 'evidence', 'signoffs', 'audit_log', 'assignments', 'completions', 'followups', 'priorities'] loop
     execute format('drop policy if exists "signed-in read" on public.%I', t);
     execute format('create policy "signed-in read" on public.%I for select to authenticated using (true)', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
@@ -402,6 +411,27 @@ begin
     'reason', p_reason, 'frequency', f.frequency, 'due_date', f.due_date, 'remind_on', f.remind_on));
 end $$;
 
+-- Set an item's priority (high, medium or low). Passing null clears it.
+create or replace function public.set_priority(p_item text, p_priority text default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles := public._require_user(); old text;
+begin
+  if not exists (select 1 from public.items where id = p_item) then raise exception 'Unknown checklist item.'; end if;
+  if p_priority is not null and p_priority not in ('high', 'medium', 'low') then
+    raise exception 'Priority must be high, medium or low.';
+  end if;
+  select priority into old from public.priorities where item_id = p_item;
+  if old is not distinct from p_priority then return; end if;
+  if p_priority is null then
+    delete from public.priorities where item_id = p_item;
+  else
+    insert into public.priorities (item_id, priority, set_by, set_at) values (p_item, p_priority, p.id, now())
+    on conflict (item_id) do update set priority = excluded.priority, set_by = excluded.set_by, set_at = excluded.set_at;
+  end if;
+  insert into public.audit_log (actor, actor_email, action, item_id, details)
+  values (p.id, p.email, 'set_priority', p_item, jsonb_build_object('priority', p_priority, 'previous_priority', old));
+end $$;
+
 create or replace function public.set_my_name(p_name text) returns void
 language plpgsql security definer set search_path = public as $$
 declare p public.profiles := public._require_user();
@@ -421,6 +451,7 @@ revoke all on function public.reopen_item(text, text) from public, anon;
 revoke all on function public.complete_item(text, text, text, text, text) from public, anon;
 revoke all on function public.uncomplete_item(text, text) from public, anon;
 revoke all on function public.set_my_name(text) from public, anon;
+revoke all on function public.set_priority(text, text) from public, anon;
 revoke all on function public.set_followup(text, text, date, date, text) from public, anon;
 revoke all on function public.followup_done(text, text) from public, anon;
 revoke all on function public.clear_followup(text, text) from public, anon;
@@ -432,6 +463,7 @@ grant execute on function public.reopen_item(text, text) to authenticated;
 grant execute on function public.complete_item(text, text, text, text, text) to authenticated;
 grant execute on function public.uncomplete_item(text, text) to authenticated;
 grant execute on function public.set_my_name(text) to authenticated;
+grant execute on function public.set_priority(text, text) to authenticated;
 grant execute on function public.set_followup(text, text, date, date, text) to authenticated;
 grant execute on function public.followup_done(text, text) to authenticated;
 grant execute on function public.clear_followup(text, text) to authenticated;

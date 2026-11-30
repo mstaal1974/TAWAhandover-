@@ -136,3 +136,10 @@ form.f select,form.f input[type=date]{font:inherit;font-size:.92rem;color:var(--
 #followEmpty{padding:16px;margin:0}
 .tabs{flex-wrap:wrap}
 @media (max-width:760px){.frow{grid-template-columns:1fr 1fr}.frow .fmain,.frow > .acts{grid-column:1 / -1}}
+
+/* Priority picker */
+select.prio{font:inherit;font-size:.74rem;font-weight:600;letter-spacing:.03em;border-radius:4px;border:1px solid var(--line);background:var(--surface);color:var(--muted);padding:1px 4px;cursor:pointer}
+select.prio.high{background:var(--crit-bg);color:var(--crit);border-color:var(--crit)}
+select.prio.medium{background:var(--warn-bg);color:var(--warn);border-color:var(--warn)}
+select.prio.low{background:var(--sunk);color:var(--fg)}
+.tags{align-items:center}
