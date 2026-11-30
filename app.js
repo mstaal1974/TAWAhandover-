@@ -149,7 +149,7 @@ async function load() {
   notice("");
   if (!items.length) notice('Signed in, but the checklist is empty. Run the seed SQL file in Supabase to load the items.');
   renderWho(); renderAll();
-  renderFollow(); renderBoard(); renderPeople(); renderClose();
+  renderFollow(); renderBoard(); renderPeople(); renderClose(); renderCalendar();
   if (view === 'audit') loadAudit();
 }
 
@@ -684,13 +684,98 @@ function renderClose() {
       : h('p', { class: 'hint', text: 'Only an administrator can give the final sign-off.' }), slot);
 }
 
+// ---- calendar ------------------------------------------------------------
+// A month view of everything with a date: complete-by dates, follow-ups, recurring
+// items (projected forward) and reminders. Each person has their own colour.
+const PALETTE = ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#B8860B', '#56B4E9', '#7A5CCB', '#B0413E'];
+const personColor = id => { if (!id) return null; const ids = [...people.keys()].sort(); return PALETTE[ids.indexOf(id) % PALETTE.length]; };
+const shortName = id => { const p = id && people.get(id); return p ? (p.full_name || p.email.split('@')[0]) : 'Unassigned'; };
+const ymd = (y, m, d) => { const x = new Date(y, m, d); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+const STEP = { weekly: [0, 7], fortnightly: [0, 14], monthly: [1, 0], quarterly: [3, 0], halfyearly: [6, 0], yearly: [12, 0] };
+let calY = new Date().getFullYear(), calM = new Date().getMonth();
+const calHidden = new Set();       // people switched off in the legend ('' = unassigned)
+
+// Every dated entry between two dates (inclusive).
+function calendarEvents(from, to) {
+  const out = [], add = (date, id, type, extra) => { if (date >= from && date <= to && !closures.has(id)) out.push(Object.assign({ date, id, type, person: (assigned.get(id) || {}).assigned_to || null }, extra)); };
+  for (const g of assigned.values()) if (g.due_date) add(g.due_date, g.item_id, 'due');
+  for (const f of follow.values()) {
+    add(f.remind_on, f.item_id, 'remind');
+    add(f.due_date, f.item_id, 'follow', { freq: f.frequency });
+    const st = STEP[f.frequency]; if (!st) continue;
+    const [y, m, d] = f.due_date.split('-').map(Number);
+    for (let k = 1; k < 400; k++) {              // later occurrences of a recurring item
+      const date = ymd(y, m - 1 + st[0] * k, d + st[1] * k);
+      if (date > to) break;
+      add(date, f.item_id, 'follow', { freq: f.frequency, projected: true });
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type));
+}
+
+function goToItem(id) {
+  const r = rows.get(id); if (!r) return;
+  filter = 'all'; for (const b of $('filters').children) b.setAttribute('aria-pressed', b.dataset.f === 'all' ? 'true' : 'false');
+  applyFilter(); tab('list');
+  r.el.scrollIntoView({ block: 'center' }); r.el.classList.add('flash'); setTimeout(() => r.el.classList.remove('flash'), 2500);
+}
+
+function calChip(e, withDate) {
+  const it = items.find(i => i.id === e.id) || {}, col = personColor(e.person);
+  const doneNow = !e.projected && (e.type === 'due' ? (signoffs.has(e.id) || completed.has(e.id)) : false);
+  const late = !e.projected && !doneNow && e.type !== 'remind' && e.date < today();
+  const kind = e.type === 'remind' ? 'Reminder' : e.type === 'due' ? 'Complete by' : e.freq === 'once' ? 'Follow-up' : (FREQ[e.freq] || 'Recurring');
+  const chip = h('button', { class: 'cchip ' + e.type + (doneNow ? ' done' : '') + (late ? ' late' : '') + (e.projected ? ' projected' : '') + (col ? '' : ' nobody'), type: 'button',
+    title: kind + ' · ' + shortName(e.person) + ' · ' + (it.body || e.id) + (late ? ' · overdue' : '') + (e.projected ? ' · projected from the recurring schedule' : ''),
+    onclick: () => goToItem(e.id) },
+    withDate ? h('span', { class: 'cdate', text: fmtDay(e.date) }) : null,
+    h('span', { class: 'ckind', text: (e.type === 'remind' ? 'Reminder' : e.type === 'follow' ? (e.freq === 'once' ? 'Follow-up' : 'Recurring') : 'Due') + ' · ' + shortName(e.person) }),
+    h('span', { class: 'ctext', text: it.body || e.id }));
+  if (col) chip.style.setProperty('--pc', col);
+  return chip;
+}
+
+function renderCalendar() {
+  show($('tabCal'), hasAssign || hasFollow);
+  const first = new Date(calY, calM, 1), lead = (first.getDay() + 6) % 7;            // weeks start on Monday
+  const days = new Date(calY, calM + 1, 0).getDate(), cells = Math.ceil((lead + days) / 7) * 7;
+  const from = ymd(calY, calM, 1 - lead), to = ymd(calY, calM, cells - lead), t = today();
+  const all = calendarEvents(from, to), evs = all.filter(e => !calHidden.has(e.person || ''));
+  $('calTitle').textContent = first.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' });
+  // legend: everyone who has a dated entry anywhere, plus unassigned
+  const everyone = new Set(); for (const g of assigned.values()) if (g.assigned_to) everyone.add(g.assigned_to);
+  const legend = [...everyone].sort((a, b) => shortName(a).localeCompare(shortName(b))).concat(['']);
+  $('calLegend').replaceChildren(...legend.map(id => {
+    const b = h('button', { class: 'chipbtn lchip' + (id ? '' : ' nobody'), type: 'button', 'aria-pressed': calHidden.has(id) ? 'false' : 'true', title: 'Show or hide ' + shortName(id || null) + ' on the calendar',
+      onclick: () => { calHidden.has(id) ? calHidden.delete(id) : calHidden.add(id); renderCalendar(); } }, h('span', { class: 'dot' }), shortName(id || null));
+    if (id) b.style.setProperty('--pc', personColor(id));
+    return b;
+  }));
+  const byDay = new Map(); for (const e of evs) { if (!byDay.has(e.date)) byDay.set(e.date, []); byDay.get(e.date).push(e); }
+  const head = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => h('div', { class: 'chead', text: d }));
+  const grid = [];
+  for (let i = 0; i < cells; i++) {
+    const date = ymd(calY, calM, 1 - lead + i), d = Number(date.slice(8)), inMonth = date.slice(0, 7) === ymd(calY, calM, 1).slice(0, 7);
+    grid.push(h('div', { class: 'cday' + (inMonth ? '' : ' out') + (date === t ? ' today' : '') + (i % 7 > 4 ? ' wkend' : '') },
+      h('div', { class: 'cnum', text: String(d) }), (byDay.get(date) || []).map(e => calChip(e, false))));
+  }
+  $('calGrid').replaceChildren(...head, ...grid);
+  const inMonthEvs = evs.filter(e => e.date.slice(0, 7) === ymd(calY, calM, 1).slice(0, 7));
+  $('calAgenda').replaceChildren(...(inMonthEvs.length ? inMonthEvs.map(e => calChip(e, true)) : [h('p', { class: 'hint', text: 'Nothing is dated in this month.' })]));
+  $('calCount').textContent = inMonthEvs.length + ' dated entr' + (inMonthEvs.length === 1 ? 'y' : 'ies') + ' this month';
+}
+$('calPrev').addEventListener('click', () => { calM--; if (calM < 0) { calM = 11; calY--; } renderCalendar(); });
+$('calNext').addEventListener('click', () => { calM++; if (calM > 11) { calM = 0; calY++; } renderCalendar(); });
+$('calToday').addEventListener('click', () => { const n = new Date(); calY = n.getFullYear(); calM = n.getMonth(); renderCalendar(); });
+
 function tab(v) {
   view = v;
-  show($('areas'), v === 'list'); show($('filters'), v === 'list'); show($('follow'), v === 'follow'); show($('board'), v === 'board'); show($('people'), v === 'people'); show($('close'), v === 'close'); show($('audit'), v === 'audit');
-  for (const [id, k] of [['tabList', 'list'], ['tabFollow', 'follow'], ['tabBoard', 'board'], ['tabPeople', 'people'], ['tabClose', 'close'], ['tabAudit', 'audit']]) $(id).setAttribute('aria-pressed', v === k ? 'true' : 'false');
+  show($('areas'), v === 'list'); show($('filters'), v === 'list'); show($('follow'), v === 'follow'); show($('board'), v === 'board'); show($('cal'), v === 'cal'); show($('people'), v === 'people'); show($('close'), v === 'close'); show($('audit'), v === 'audit');
+  for (const [id, k] of [['tabList', 'list'], ['tabFollow', 'follow'], ['tabCal', 'cal'], ['tabBoard', 'board'], ['tabPeople', 'people'], ['tabClose', 'close'], ['tabAudit', 'audit']]) $(id).setAttribute('aria-pressed', v === k ? 'true' : 'false');
   if (v === 'audit') loadAudit();
 }
 $('tabList').addEventListener('click', () => tab('list'));
+$('tabCal').addEventListener('click', () => tab('cal'));
 $('tabFollow').addEventListener('click', () => tab('follow'));
 $('tabBoard').addEventListener('click', () => tab('board'));
 $('tabPeople').addEventListener('click', () => tab('people'));
