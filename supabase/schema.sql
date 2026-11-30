@@ -600,6 +600,33 @@ begin
   values (p.id, p.email, 'require_password_change', jsonb_build_object('user', p_user, 'user_email', t.email));
 end $$;
 
+-- An administrator gives a person a temporary password, for when they cannot sign in and
+-- email is not available. The person must replace it at their next sign-in, and their
+-- existing sessions are ended. The password itself is never written to the audit log.
+create extension if not exists pgcrypto with schema extensions;
+create or replace function public.admin_set_temp_password(p_user uuid, p_password text) returns void
+language plpgsql security definer set search_path = public, extensions as $$
+declare p public.profiles := public._require_user(); t public.profiles; v_hash text;
+begin
+  if not p.is_admin then raise exception 'Only an administrator can set a temporary password.'; end if;
+  select * into t from public.profiles where id = p_user;
+  if t.id is null then raise exception 'Unknown person.'; end if;
+  if t.id = p.id then raise exception 'Use “Set password” at the top of the page to change your own password.'; end if;
+  if p_password is null or length(p_password) < 10 then raise exception 'Use at least 10 characters for the temporary password.'; end if;
+  v_hash := crypt(p_password, gen_salt('bf', 10));
+  update auth.users set encrypted_password = v_hash, updated_at = now() where id = p_user;
+  if not found then raise exception 'That login no longer exists.'; end if;
+  begin
+    delete from auth.sessions where user_id = p_user;      -- sign them out everywhere
+  exception when undefined_table or insufficient_privilege then null;
+  end;
+  insert into public.password_baseline (user_id, baseline, set_at) values (p_user, v_hash, now())
+  on conflict (user_id) do update set baseline = excluded.baseline, set_at = excluded.set_at;
+  update public.profiles set must_change_password = true where id = p_user;
+  insert into public.audit_log (actor, actor_email, action, details)
+  values (p.id, p.email, 'temp_password', jsonb_build_object('user', p_user, 'user_email', t.email));
+end $$;
+
 -- An administrator sets or corrects another person's display name.
 create or replace function public.set_user_name(p_user uuid, p_name text) returns void
 language plpgsql security definer set search_path = public as $$
@@ -721,6 +748,7 @@ revoke all on function public.complete_item(text, text, text, text, text) from p
 revoke all on function public.uncomplete_item(text, text) from public, anon;
 revoke all on function public.set_my_name(text) from public, anon;
 revoke all on function public.password_changed() from public, anon;
+revoke all on function public.admin_set_temp_password(uuid, text) from public, anon;
 revoke all on function public.require_password_change(uuid) from public, anon;
 revoke all on function public.set_user_name(uuid, text) from public, anon;
 revoke all on function public._guard(text, text) from public, anon, authenticated;
@@ -745,6 +773,7 @@ grant execute on function public.complete_item(text, text, text, text, text) to 
 grant execute on function public.uncomplete_item(text, text) to authenticated;
 grant execute on function public.set_my_name(text) to authenticated;
 grant execute on function public.password_changed() to authenticated;
+grant execute on function public.admin_set_temp_password(uuid, text) to authenticated;
 grant execute on function public.require_password_change(uuid) to authenticated;
 grant execute on function public.set_user_name(uuid, text) to authenticated;
 grant execute on function public.claim_admin() to authenticated;

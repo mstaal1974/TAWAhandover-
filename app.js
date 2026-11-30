@@ -9,7 +9,7 @@ const STAGE1 = 'James / Matt', STAGE2 = 'ABC';   // column headings: completed b
 const FREQ = { once: 'One-off follow-up', weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly', quarterly: 'Quarterly', halfyearly: 'Every 6 months', yearly: 'Yearly' };
 const PRIORITY = { high: 'High', medium: 'Medium', low: 'Low' };
 const SIDE = { handover: 'Handover team (James / Matt)', abc: 'ABC' };
-const ACTION = { password_changed: 'Changed password', require_password_change: 'Required a password change', direct_change: 'Direct database change', new_login: 'Login created', set_user_name: 'Changed a person’s name', claim_admin: 'Became administrator', set_role: 'Changed role', accept: 'Accepted assignment', not_applicable: 'Marked not applicable', restore: 'Restored item', final_signoff: 'Final sign-off', reopen_handover: 'Handover reopened', set_priority: 'Changed priority', followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
+const ACTION = { temp_password: 'Set a temporary password', password_changed: 'Changed password', require_password_change: 'Required a password change', direct_change: 'Direct database change', new_login: 'Login created', set_user_name: 'Changed a person’s name', claim_admin: 'Became administrator', set_role: 'Changed role', accept: 'Accepted assignment', not_applicable: 'Marked not applicable', restore: 'Restored item', final_signoff: 'Final sign-off', reopen_handover: 'Handover reopened', set_priority: 'Changed priority', followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
 const $ = id => document.getElementById(id);
 
 function h(tag, props, ...kids) {
@@ -577,7 +577,7 @@ async function loadAudit() {
       a.action === 'restore' && d.previous_reason && 'Was not applicable: ' + d.previous_reason,
       a.action === 'direct_change' && 'Table: ' + d.table + ' · ' + d.operation + (d.rows ? ' of ' + d.rows + ' row(s)' : '') + ' · made outside the app as ' + d.database_user,
       a.action === 'new_login' && (d.user_email || ''),
-      a.action === 'require_password_change' && (d.user_email || ''),
+      (a.action === 'require_password_change' || a.action === 'temp_password') && (d.user_email || ''),
       a.action === 'password_changed' && (d.required ? 'Required change at first sign-in' : 'Changed by choice'),
       a.action === 'set_user_name' && (d.user_email || '') + ': ' + (d.from || '(none)') + ' → ' + d.to,
       a.action === 'set_name' && (d.from || '(none)') + ' → ' + d.to,
@@ -671,15 +671,44 @@ function renderPeople() {
       input.focus();
     };
     showName();
+    // Password column: status, and for administrators a way to reset someone else's.
+    const pwCell = h('td');
+    const showPw = () => {
+      if (!('must_change_password' in p)) return pwCell.replaceChildren();
+      const status = p.must_change_password ? 'Must set a new password at next sign-in' : 'Set';
+      if (!admin || p.id === me.id) return pwCell.replaceChildren(status);
+      pwCell.replaceChildren(h('div', { text: status }),
+        h('button', { class: 'linkbtn', type: 'button', text: 'Set temporary password', onclick: editPw }),
+        p.must_change_password ? '' : ' · ',
+        p.must_change_password ? '' : h('button', { class: 'linkbtn', type: 'button', text: 'Require a new password', onclick: async ev => {
+          ev.target.disabled = true;
+          const { error } = await sb.rpc('require_password_change', { p_user: p.id });
+          if (error) notice(error.message); else notice('');
+          await load();
+        } }));
+    };
+    const editPw = () => {
+      const input = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'At least 10 characters', 'aria-label': 'Temporary password for ' + p.email });
+      const gen = h('button', { class: 'btn', type: 'button', text: 'Generate', onclick: () => {
+        const set = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', buf = new Uint32Array(14);
+        crypto.getRandomValues(buf); input.value = [...buf].map(n => set[n % set.length]).join('');
+      } });
+      const ok = h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: async () => {
+        const pw = input.value;
+        if (pw.length < 10) return notice('Use at least 10 characters for the temporary password.');
+        ok.disabled = true;
+        const { error } = await sb.rpc('admin_set_temp_password', { p_user: p.id, p_password: pw });
+        if (error) { ok.disabled = false; return notice('The temporary password could not be set: ' + error.message); }
+        await load();
+        notice('Temporary password for ' + p.email + ' is: ' + pw + '   Give it to them privately. It is not stored anywhere you can read it again, and they must replace it when they sign in.');
+      } });
+      pwCell.replaceChildren(h('span', { class: 'inline' }, input, gen, ok, h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: showPw })));
+      input.focus();
+    };
+    showPw();
     return h('tr', null, nameCell, h('td', { text: p.email }),
       h('td', null, admin ? side : (SIDE[p.side] || 'No role')), h('td', null, admin ? adm : (p.is_admin ? 'Yes' : '')),
-      h('td', null, !('must_change_password' in p) ? '' : p.must_change_password ? 'Must set a new password at next sign-in'
-        : admin && p.id !== me.id ? h('button', { class: 'linkbtn', type: 'button', text: 'Require a new password', onclick: async ev => {
-            ev.target.disabled = true;
-            const { error } = await sb.rpc('require_password_change', { p_user: p.id });
-            if (error) notice(error.message); else notice('');
-            await load();
-          } }) : 'Set'));
+      pwCell);
   }));
 }
 $('claimBtn').addEventListener('click', async () => {

@@ -57,6 +57,7 @@ Signed-in users can read every table and write to none of them directly. All cha
 | `clear_followup` | Removes the flag. Requires a reason. |
 | `claim_admin`, `set_user_role` | The first administrator claims the role, then sets each person's side (handover team or ABC) and who else is an administrator. |
 | `password_changed`, `require_password_change` | A new login must set its own password before it can do anything; the change is verified against the starting password. An administrator can require a change again later. |
+| `admin_set_temp_password` | An administrator gives a person a temporary password, ends their sessions and forces a change at next sign-in. This writes to Supabase's `auth.users` table directly, which Supabase does not officially support. |
 | `set_user_name` | An administrator sets or corrects another person's display name. Records the old and new name. |
 | `accept_assignment` | The person an item is assigned to confirms they accept it. Only they can. |
 | `mark_not_applicable`, `restore_item` | The ABC side or an administrator closes an item as not applicable, or restores it. Both need a reason. |
