@@ -123,3 +123,16 @@ form.f select,form.f input[type=date]{font:inherit;font-size:.92rem;color:var(--
   .item > .main{grid-column:1 / -1}
   .stagelabel{display:block}
 }
+
+/* Follow-ups & recurring tab */
+.frow{display:grid;grid-template-columns:minmax(0,1fr) 170px 170px auto;gap:10px 16px;align-items:start;padding:12px 16px;border-top:1px solid var(--line)}
+.frow:first-child{border-top:0}
+.frow.overdue{box-shadow:inset 3px 0 0 var(--crit)}
+.frow.remind{box-shadow:inset 3px 0 0 var(--warn)}
+.frow > div:last-child{grid-column:1 / -1}
+.frow > div:last-child:empty{display:none}
+.fmain{min-width:0;overflow-wrap:anywhere}
+.fcell{font-size:.87rem;display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+#followEmpty{padding:16px;margin:0}
+.tabs{flex-wrap:wrap}
+@media (max-width:760px){.frow{grid-template-columns:1fr 1fr}.frow .fmain,.frow > .acts{grid-column:1 / -1}}

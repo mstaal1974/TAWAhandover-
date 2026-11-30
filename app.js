@@ -6,7 +6,8 @@ const cfg = window.TAWA_CONFIG || {};
 const BUCKET = 'handover-files';
 const KIND = { A: 'Action', I: 'Inform', C: 'Critical' };
 const STAGE1 = 'James / Matt', STAGE2 = 'ABC';   // column headings: completed by, checked by
-const ACTION = { sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
+const FREQ = { once: 'One-off follow-up', weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly', quarterly: 'Quarterly', halfyearly: 'Every 6 months', yearly: 'Yearly' };
+const ACTION = { followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
 const $ = id => document.getElementById(id);
 
 function h(tag, props, ...kids) {
@@ -39,8 +40,9 @@ const signoffs = new Map();        // item id -> signoff
 const evidence = new Map();        // item id -> [evidence]
 const people = new Map();          // user id -> profile
 const assigned = new Map();        // item id -> assignment
+const follow = new Map();          // item id -> follow-up / recurring settings
 const completed = new Map();       // item id -> completion (stage 1)
-let filter = 'all', built = false, hasAssign = false, hasStages = false;
+let filter = 'all', built = false, hasAssign = false, hasStages = false, hasFollow = false, view = 'list';
 
 const nameOf = id => { if (!id) return 'the original handover document'; const p = people.get(id); return p ? (p.full_name ? p.full_name + ' (' + p.email + ')' : p.email) : 'Unknown user'; };
 
@@ -108,7 +110,7 @@ function renderWho() {
 
 // ---- data -------------------------------------------------------------
 async function load() {
-  const [a, i, e, s, p, g, c] = await Promise.all([
+  const [a, i, e, s, p, g, c, fu] = await Promise.all([
     sb.from('areas').select('*').order('sort'),
     sb.from('items').select('*').order('sort'),
     sb.from('evidence').select('*').order('created_at', { ascending: true, nullsFirst: true }),
@@ -116,10 +118,12 @@ async function load() {
     sb.from('profiles').select('id,email,full_name'),
     sb.from('assignments').select('*'),
     sb.from('completions').select('*'),
+    sb.from('followups').select('*'),
   ]);
   const err = a.error || i.error || e.error || s.error || p.error;
   if (err) { notice('Could not load the checklist: ' + err.message); return; }
   // Assignments arrive with a later schema version; the rest still works without them.
+  follow.clear(); hasFollow = !fu.error; if (hasFollow) for (const x of fu.data) follow.set(x.item_id, x);
   completed.clear(); hasStages = !c.error; if (hasStages) for (const x of c.data) completed.set(x.item_id, x);
   assigned.clear(); hasAssign = !g.error; if (hasAssign) for (const x of g.data) assigned.set(x.item_id, x);
   people.clear(); for (const x of p.data) people.set(x.id, x);
@@ -129,7 +133,8 @@ async function load() {
   notice("");
   if (!items.length) notice('Signed in, but the checklist is empty. Run the seed SQL file in Supabase to load the items.');
   renderWho(); renderAll();
-  if (!$('audit').hidden) loadAudit();
+  renderFollow();
+  if (view === 'audit') loadAudit();
 }
 
 function detailNode(d) {
@@ -155,12 +160,12 @@ function build() {
         g = { t: it.grp, ids: [], el: h('div', { class: 'group' }, h('h3', { text: it.grp }), it.grp_note ? h('div', { class: 'gnote', text: it.grp_note }) : null) };
         byName.set(it.grp, g); a.groups.push(g); a.el.append(g.el);
       }
-      const r = { kind: it.kind, c1: h('div', { class: 'stage' }), c2: h('div', { class: 'stage' }), tags: h('div', { class: 'tags' }), asg: h('div', { class: 'asg' }), sig: h('div', { class: 'sig' }), ev: h('ul', { class: 'ev' }), acts: h('div', { class: 'acts' }), slot: h('div') };
+      const r = { kind: it.kind, c1: h('div', { class: 'stage' }), c2: h('div', { class: 'stage' }), tags: h('div', { class: 'tags' }), fol: h('div', { class: 'asg' }), asg: h('div', { class: 'asg' }), sig: h('div', { class: 'sig' }), ev: h('ul', { class: 'ev' }), acts: h('div', { class: 'acts' }), slot: h('div') };
       r.el = h('div', { class: 'item' },
         h('div', { class: 'main' },
           h('div', { class: 'txt' }, h('div', { class: 't', text: it.body }), detailNode(it.detail),
             it.created_by ? h('div', { class: 'hint', text: 'Added by ' + nameOf(it.created_by) + ' · ' + fmt(it.created_at) }) : null, r.tags),
-          h('div', { class: 'below' }, r.asg, r.ev, r.acts)),
+          h('div', { class: 'below' }, r.asg, r.fol, r.ev, r.acts)),
         r.c1, r.c2, r.slot);
       rows.set(it.id, r); a.ids.push(it.id); g.ids.push(it.id); g.el.append(r.el);
     }
@@ -218,6 +223,11 @@ function renderItem(id) {
     g.due_date ? h('span', { class: late ? 'late' : '' , text: ' · Complete by ' + fmtDay(g.due_date) + (late ? ' (overdue)' : '') }) : null,
   ].filter(Boolean) : []));
   show(r.asg, !!g);
+  const fo = follow.get(id), st = fo && followState(fo);
+  r.fol.replaceChildren(...(fo ? [h('b', { text: FREQ[fo.frequency] || fo.frequency }),
+    h('span', { class: st === 'overdue' ? 'late' : '', text: ' · Due ' + fmtDay(fo.due_date) + (st === 'overdue' ? ' (overdue)' : '') }),
+    h('span', { class: st === 'remind' ? 'late' : '', text: ' · Reminder ' + fmtDay(fo.remind_on) + (st === 'remind' ? ' (now)' : '') })] : []));
+  show(r.fol, !!fo);
   show(r.c1, hasStages);
   if (hasStages) stageCell(r.c1, STAGE1 + ' completed', c, c && c.completed_by, c && c.completed_at,
     'Mark completed…', () => openForm(id, 'complete'), 'Undo…', s ? null : () => openForm(id, 'undo'));
@@ -227,6 +237,7 @@ function renderItem(id) {
   r.acts.replaceChildren(...[
     h('button', { class: 'btn', type: 'button', text: 'Attach note, link or file…', onclick: () => openForm(id, 'attach') }),
     hasAssign && h('button', { class: 'btn', type: 'button', text: assigned.has(id) ? 'Change assignment…' : 'Assign…', onclick: () => openAssign(id) }),
+    hasFollow && h('button', { class: 'btn', type: 'button', text: follow.has(id) ? 'Change recurring / follow-up…' : 'Recurring / follow-up…', onclick: () => openFollow(id, rows.get(id).slot) }),
   ].filter(Boolean));
 }
 
@@ -324,6 +335,84 @@ function openAdd(a) {
   sync(); a.addSlot.replaceChildren(f); body.focus();
 }
 
+// ---- follow-ups and recurring items --------------------------------------
+const followState = f => { const t = today(); return f.due_date < t ? 'overdue' : f.remind_on <= t ? 'remind' : 'upcoming'; };
+const addDays = (d, n) => { const [y, m, dd] = d.split('-').map(Number); const x = new Date(y, m - 1, dd + n); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+
+// Set or change the due date and reminder. Both are required.
+function openFollow(id, slot) {
+  const f = follow.get(id) || {};
+  const freq = h('select', null, Object.entries(FREQ).map(([k, l]) => h('option', { value: k, selected: k === (f.frequency || 'monthly'), text: l })));
+  const due = h('input', { type: 'date', value: f.due_date || '', required: true });
+  const rem = h('input', { type: 'date', value: f.remind_on || '', required: true });
+  const note = h('input', { type: 'text', value: f.note || '', placeholder: 'Optional: what needs doing each time' });
+  const err = h('div', { class: 'err', role: 'alert' }); err.hidden = true;
+  const submit = h('button', { class: 'btn primary', type: 'submit', text: f.item_id ? 'Save changes' : 'Set as recurring / follow-up' });
+  const check = () => { submit.disabled = !(due.value && rem.value); };
+  due.addEventListener('change', () => { if (due.value && !rem.value) { const d = addDays(due.value, -7); rem.value = d < today() ? (due.value < today() ? due.value : today()) : d; } check(); });
+  const form = h('form', { class: 'f', novalidate: true },
+    h('label', null, 'How often', freq),
+    h('label', null, 'Due date (required)', due),
+    h('label', null, 'Remind on (required)', rem, h('span', { class: 'hint', text: 'From this date the item is highlighted on the Follow-ups & recurring tab. No email is sent.' })),
+    h('label', null, 'Note', note),
+    err,
+    h('div', { class: 'acts' }, submit, h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => slot.replaceChildren() })));
+  form.addEventListener('input', check);
+  form.addEventListener('submit', async ev => {
+    ev.preventDefault(); check(); if (submit.disabled) return;
+    submit.disabled = true; err.hidden = true;
+    const { error } = await sb.rpc('set_followup', { p_item: id, p_frequency: freq.value, p_due: due.value, p_remind: rem.value, p_note: note.value || null });
+    if (error) { err.textContent = error.message; err.hidden = false; submit.disabled = false; return; }
+    slot.replaceChildren(); await load();
+  });
+  check(); slot.replaceChildren(form); freq.focus();
+}
+
+// "Done" (needs a note) or "Remove" (needs a reason).
+function openFollowText(id, slot, mode) {
+  const text = h('textarea', { rows: '2', placeholder: mode === 'done' ? 'What was done this time' : 'Why is this no longer a follow-up or recurring item?' });
+  const err = h('div', { class: 'err', role: 'alert' }); err.hidden = true;
+  const submit = h('button', { class: 'btn primary', type: 'submit', text: mode === 'done' ? 'Record as done' : 'Remove', disabled: true });
+  const form = h('form', { class: 'f', novalidate: true },
+    h('label', null, mode === 'done' ? 'Note (required)' : 'Reason (required)', text),
+    mode === 'done' ? h('div', { class: 'hint', text: 'A recurring item then moves to its next due date. A one-off follow-up is cleared.' }) : null,
+    err,
+    h('div', { class: 'acts' }, submit, h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => slot.replaceChildren() })));
+  form.addEventListener('input', () => { submit.disabled = !text.value.trim(); });
+  form.addEventListener('submit', async ev => {
+    ev.preventDefault(); if (!text.value.trim()) return;
+    submit.disabled = true; err.hidden = true;
+    const { error } = await sb.rpc(mode === 'done' ? 'followup_done' : 'clear_followup', mode === 'done' ? { p_item: id, p_note: text.value } : { p_item: id, p_reason: text.value });
+    if (error) { err.textContent = error.message; err.hidden = false; submit.disabled = false; return; }
+    slot.replaceChildren(); await load();
+  });
+  slot.replaceChildren(form); text.focus();
+}
+
+function renderFollow() {
+  const list = [...follow.values()].sort((a, b) => a.due_date.localeCompare(b.due_date));
+  const due = list.filter(f => followState(f) !== 'upcoming').length;
+  $('tabFollow').textContent = 'Follow-ups & recurring' + (due ? ' (' + due + ' due)' : '');
+  show($('tabFollow'), hasFollow);
+  const byId = new Map(items.map(i => [i.id, i])), areaOf = new Map(areas.map(a => [a.n, a.title]));
+  const LABEL = { overdue: 'Overdue', remind: 'Reminder due', upcoming: 'Upcoming' };
+  $('followBody').replaceChildren(...list.map(f => {
+    const it = byId.get(f.item_id) || {}, st = followState(f), g = assigned.get(f.item_id), slot = h('div');
+    return h('div', { class: 'frow ' + st },
+      h('div', { class: 'fmain' },
+        h('div', { class: 't', text: it.body || f.item_id }),
+        h('div', { class: 'hint', text: [it.area ? it.area + ' ' + (areaOf.get(it.area) || '') : '', g && g.assigned_to ? 'Assigned to ' + nameOf(g.assigned_to) : 'Unassigned', f.note].filter(Boolean).join(' · ') })),
+      h('div', { class: 'fcell' }, h('span', { class: 'tag ' + (st === 'upcoming' ? '' : st === 'overdue' ? 'C' : 'prog'), text: LABEL[st] }), h('div', { text: FREQ[f.frequency] || f.frequency })),
+      h('div', { class: 'fcell' }, h('div', null, 'Due ', h('b', { text: fmtDay(f.due_date) })), h('div', { class: 'hint', text: 'Reminder ' + fmtDay(f.remind_on) })),
+      h('div', { class: 'acts' },
+        h('button', { class: 'btn primary', type: 'button', text: 'Done…', onclick: () => openFollowText(f.item_id, slot, 'done') }),
+        h('button', { class: 'btn', type: 'button', text: 'Change…', onclick: () => openFollow(f.item_id, slot) }),
+        h('button', { class: 'btn', type: 'button', text: 'Remove…', onclick: () => openFollowText(f.item_id, slot, 'clear') })),
+      slot);
+  }));
+  show($('followEmpty'), !list.length);
+}
+
 // ---- assign ------------------------------------------------------------
 function openAssign(id) {
   const r = rows.get(id), g = assigned.get(id) || {};
@@ -355,6 +444,8 @@ async function loadAudit() {
   $('auditBody').replaceChildren(...data.map(a => {
     const d = a.details || {};
     const detail = [d.note || d.reason, d.location && 'Location: ' + d.location, d.file_name && 'File: ' + d.file_name,
+      /^followup_(set|clear)$/.test(a.action) && (FREQ[d.frequency] || '') + ' · Due ' + fmtDay(d.due_date) + ' · Reminder ' + fmtDay(d.remind_on),
+      a.action === 'followup_done' && 'Was due ' + fmtDay(d.was_due) + (d.next_due ? ' · Next due ' + fmtDay(d.next_due) : ' · Cleared'),
       a.action === 'add_item' && [d.body, d.detail].filter(Boolean).join(' · '),
       a.action === 'assign' && (d.assigned_to ? 'To ' + nameOf(d.assigned_to) : 'Unassigned') + (d.due_date ? ' · Complete by ' + fmtDay(d.due_date) : ' · No date'),
       a.action === 'assign' && (d.previous_assigned_to || d.previous_due_date) && 'Was ' + (d.previous_assigned_to ? nameOf(d.previous_assigned_to) : 'unassigned') + (d.previous_due_date ? ', ' + fmtDay(d.previous_due_date) : ''),
@@ -369,13 +460,15 @@ async function loadAudit() {
       h('td', { text: detail }));
   }));
 }
-function tab(audit) {
-  show($('areas'), !audit); show($('audit'), audit); show($('filters'), !audit);
-  $('tabList').setAttribute('aria-pressed', audit ? 'false' : 'true'); $('tabAudit').setAttribute('aria-pressed', audit ? 'true' : 'false');
-  if (audit) loadAudit();
+function tab(v) {
+  view = v;
+  show($('areas'), v === 'list'); show($('filters'), v === 'list'); show($('follow'), v === 'follow'); show($('audit'), v === 'audit');
+  for (const [id, k] of [['tabList', 'list'], ['tabFollow', 'follow'], ['tabAudit', 'audit']]) $(id).setAttribute('aria-pressed', v === k ? 'true' : 'false');
+  if (v === 'audit') loadAudit();
 }
-$('tabList').addEventListener('click', () => tab(false));
-$('tabAudit').addEventListener('click', () => tab(true));
+$('tabList').addEventListener('click', () => tab('list'));
+$('tabFollow').addEventListener('click', () => tab('follow'));
+$('tabAudit').addEventListener('click', () => tab('audit'));
 $('refresh').addEventListener('click', () => load());
 
 // ---- session -----------------------------------------------------------
