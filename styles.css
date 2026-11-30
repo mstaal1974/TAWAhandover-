@@ -215,3 +215,4 @@ table.audit select{font:inherit;font-size:.87rem;color:var(--fg);background:var(
 .cchip.movable{cursor:grab}
 .cchip.dragging{opacity:.4}
 .cday.over{outline:2px dashed var(--accent);outline-offset:-2px;background:var(--sunk)}
+#appBody{display:flex;flex-direction:column;gap:20px}

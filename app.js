@@ -9,7 +9,7 @@ const STAGE1 = 'James / Matt', STAGE2 = 'ABC';   // column headings: completed b
 const FREQ = { once: 'One-off follow-up', weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly', quarterly: 'Quarterly', halfyearly: 'Every 6 months', yearly: 'Yearly' };
 const PRIORITY = { high: 'High', medium: 'Medium', low: 'Low' };
 const SIDE = { handover: 'Handover team (James / Matt)', abc: 'ABC' };
-const ACTION = { direct_change: 'Direct database change', new_login: 'Login created', set_user_name: 'Changed a person’s name', claim_admin: 'Became administrator', set_role: 'Changed role', accept: 'Accepted assignment', not_applicable: 'Marked not applicable', restore: 'Restored item', final_signoff: 'Final sign-off', reopen_handover: 'Handover reopened', set_priority: 'Changed priority', followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
+const ACTION = { temp_password: 'Set a temporary password', password_changed: 'Changed password', require_password_change: 'Required a password change', direct_change: 'Direct database change', new_login: 'Login created', set_user_name: 'Changed a person’s name', claim_admin: 'Became administrator', set_role: 'Changed role', accept: 'Accepted assignment', not_applicable: 'Marked not applicable', restore: 'Restored item', final_signoff: 'Final sign-off', reopen_handover: 'Handover reopened', set_priority: 'Changed priority', followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
 const $ = id => document.getElementById(id);
 
 function h(tag, props, ...kids) {
@@ -73,16 +73,50 @@ $('sendBtn').addEventListener('click', async () => {
   $('sendBtn').disabled = false;
   if (error) return loginMsg(/rate limit/i.test(error.message) ? 'Too many sign-in emails have been sent in the last hour. Sign in with your password, or try again later.'
     : /signups? not allowed|not found/i.test(error.message) ? 'That email has not been added. Ask the checklist owner to add you.' : 'Could not send the email: ' + error.message);
-  show($('codeStep'), true); loginMsg('', 'Email sent to ' + email + '. Enter the code below.'); $('code').focus();
+  otpType = 'email'; $('verifyBtn').textContent = 'Sign in';
+  show($('codeStep'), true); loginMsg('', 'Email sent to ' + email + '. Open the link in it on this device. If the email shows a code, you can enter that below instead.'); $('code').focus();
+});
+// Forgot password: email a reset link and code. Either one signs the person in to a
+// screen where they must choose a new password.
+let otpType = 'email';
+const getRecovering = () => { try { return sessionStorage.getItem('tawa-recovering') === '1'; } catch (e) { return recoveringMem; } };
+let recoveringMem = false;
+const setRecovering = on => { recoveringMem = on; try { on ? sessionStorage.setItem('tawa-recovering', '1') : sessionStorage.removeItem('tawa-recovering'); } catch (e) { /* storage unavailable */ } };
+$('forgotBtn').addEventListener('click', async () => {
+  const email = $('email').value.trim();
+  if (!email) return loginMsg('Enter your email address first, then choose “Forgot your password?”.');
+  $('forgotBtn').disabled = true; loginMsg();
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  $('forgotBtn').disabled = false;
+  if (error) return loginMsg(/rate limit/i.test(error.message) ? 'Too many emails have been sent in the last hour. Try again later, or ask an administrator to reset your password.' : 'Could not send the email: ' + error.message);
+  otpType = 'recovery'; show($('codeStep'), true); $('verifyBtn').textContent = 'Continue';
+  loginMsg('', 'If ' + email + ' has a login, a password reset email is on its way. Open the link in it on this device. If the email shows a code, you can enter that below instead.'); $('code').focus();
 });
 $('verifyBtn').addEventListener('click', async () => {
   const token = $('code').value.replace(/\s/g, '');
   if (!token) return loginMsg('Enter the code from the email.');
   $('verifyBtn').disabled = true;
-  const { error } = await sb.auth.verifyOtp({ email: $('email').value.trim(), token, type: 'email' });
+  if (otpType === 'recovery') setRecovering(true);
+  const { error } = await sb.auth.verifyOtp({ email: $('email').value.trim(), token, type: otpType });
   $('verifyBtn').disabled = false;
-  if (error) loginMsg('That code did not work. Check it, or request a new one.');
+  if (error) { setRecovering(false); loginMsg('That code did not work. Check it, or request a new one.'); }
 });
+
+$('pwGate').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const a = $('pw1').value, b = $('pw2').value, err = $('pwErr'), btn = $('pwSave');
+  const fail = m => { err.textContent = m; err.hidden = false; btn.disabled = false; };
+  if (a.length < 10) return fail('Use at least 10 characters.');
+  if (a !== b) return fail('The two passwords do not match.');
+  btn.disabled = true; err.hidden = true;
+  const up = await sb.auth.updateUser({ password: a });
+  if (up.error) return fail(/different from the old/i.test(up.error.message) ? 'Choose a password different from the one you were given.' : up.error.message);
+  const done = await sb.rpc('password_changed');
+  if (done.error) return fail(done.error.message);
+  $('pw1').value = $('pw2').value = ''; btn.disabled = false; setRecovering(false);
+  await load();
+});
+$('pwOut').addEventListener('click', () => { setRecovering(false); sb.auth.signOut(); });
 
 function renderWho() {
   const w = $('who'); w.replaceChildren();
@@ -109,6 +143,7 @@ function renderWho() {
       save.disabled = true;
       const { error } = await sb.auth.updateUser({ password: input.value });
       if (error) { save.disabled = false; return notice(error.message); }
+      await sb.rpc('password_changed');   // records the change in the audit log
       notice('Password saved. Use it with your email next time you sign in.'); renderWho();
     } });
     w.replaceChildren(h('span', { class: 'inline' }, input, save, h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: renderWho })));
@@ -147,6 +182,13 @@ async function load() {
   evidence.clear(); for (const x of e.data) { if (!evidence.has(x.item_id)) evidence.set(x.item_id, []); evidence.get(x.item_id).push(x); }
   if (!built || i.data.length !== items.length || a.data.length !== areas.length) { areas = a.data; items = i.data; build(); }
   notice("");
+  // A new login must set its own password before it can see or do anything else.
+  const forced = !!my().must_change_password, gate = forced || getRecovering();
+  $('pwTitle').textContent = forced ? 'Set your own password' : 'Choose a new password';
+  $('pwLede').textContent = forced ? 'You signed in with a password someone else gave you. Choose your own before you continue, so that everything recorded under your name is yours alone.'
+    : 'You asked to reset your password. Choose a new one to continue.';
+  show($('pwGate'), gate); show($('appBody'), !gate);
+  if (gate) { renderWho(); $('pw1').focus(); return; }
   if (!items.length) notice('Signed in, but the checklist is empty. Run the seed SQL file in Supabase to load the items.');
   renderWho(); renderAll();
   renderFollow(); renderBoard(); renderPeople(); renderClose(); renderCalendar();
@@ -535,6 +577,8 @@ async function loadAudit() {
       a.action === 'restore' && d.previous_reason && 'Was not applicable: ' + d.previous_reason,
       a.action === 'direct_change' && 'Table: ' + d.table + ' · ' + d.operation + (d.rows ? ' of ' + d.rows + ' row(s)' : '') + ' · made outside the app as ' + d.database_user,
       a.action === 'new_login' && (d.user_email || ''),
+      (a.action === 'require_password_change' || a.action === 'temp_password') && (d.user_email || ''),
+      a.action === 'password_changed' && (d.required ? 'Required change at first sign-in' : 'Changed by choice'),
       a.action === 'set_user_name' && (d.user_email || '') + ': ' + (d.from || '(none)') + ' → ' + d.to,
       a.action === 'set_name' && (d.from || '(none)') + ' → ' + d.to,
       a.action === 'uncomplete' && d.previous_completed_at && 'Was completed by ' + nameOf(d.previous_completed_by) + ' on ' + fmt(d.previous_completed_at),
@@ -627,8 +671,44 @@ function renderPeople() {
       input.focus();
     };
     showName();
+    // Password column: status, and for administrators a way to reset someone else's.
+    const pwCell = h('td');
+    const showPw = () => {
+      if (!('must_change_password' in p)) return pwCell.replaceChildren();
+      const status = p.must_change_password ? 'Must set a new password at next sign-in' : 'Set';
+      if (!admin || p.id === me.id) return pwCell.replaceChildren(status);
+      pwCell.replaceChildren(h('div', { text: status }),
+        h('button', { class: 'linkbtn', type: 'button', text: 'Set temporary password', onclick: editPw }),
+        p.must_change_password ? '' : ' · ',
+        p.must_change_password ? '' : h('button', { class: 'linkbtn', type: 'button', text: 'Require a new password', onclick: async ev => {
+          ev.target.disabled = true;
+          const { error } = await sb.rpc('require_password_change', { p_user: p.id });
+          if (error) notice(error.message); else notice('');
+          await load();
+        } }));
+    };
+    const editPw = () => {
+      const input = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'At least 10 characters', 'aria-label': 'Temporary password for ' + p.email });
+      const gen = h('button', { class: 'btn', type: 'button', text: 'Generate', onclick: () => {
+        const set = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', buf = new Uint32Array(14);
+        crypto.getRandomValues(buf); input.value = [...buf].map(n => set[n % set.length]).join('');
+      } });
+      const ok = h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: async () => {
+        const pw = input.value;
+        if (pw.length < 10) return notice('Use at least 10 characters for the temporary password.');
+        ok.disabled = true;
+        const { error } = await sb.rpc('admin_set_temp_password', { p_user: p.id, p_password: pw });
+        if (error) { ok.disabled = false; return notice('The temporary password could not be set: ' + error.message); }
+        await load();
+        notice('Temporary password for ' + p.email + ' is: ' + pw + '   Give it to them privately. It is not stored anywhere you can read it again, and they must replace it when they sign in.');
+      } });
+      pwCell.replaceChildren(h('span', { class: 'inline' }, input, gen, ok, h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: showPw })));
+      input.focus();
+    };
+    showPw();
     return h('tr', null, nameCell, h('td', { text: p.email }),
-      h('td', null, admin ? side : (SIDE[p.side] || 'No role')), h('td', null, admin ? adm : (p.is_admin ? 'Yes' : '')));
+      h('td', null, admin ? side : (SIDE[p.side] || 'No role')), h('td', null, admin ? adm : (p.is_admin ? 'Yes' : '')),
+      pwCell);
   }));
 }
 $('claimBtn').addEventListener('click', async () => {
@@ -817,8 +897,10 @@ $('refresh').addEventListener('click', () => load());
 
 // ---- session -----------------------------------------------------------
 let currentId = null;
-sb.auth.onAuthStateChange((_event, session) => {
+sb.auth.onAuthStateChange((event, session) => {
   const u = session && session.user;
+  if (event === 'PASSWORD_RECOVERY') { setRecovering(true); if (u && u.id === currentId) setTimeout(load, 0); }
+  if (event === 'SIGNED_OUT') setRecovering(false);
   if ((u && u.id) === currentId) return;
   currentId = u ? u.id : null; me = u || null;
   show($('login'), !u); show($('app'), !!u); notice('');

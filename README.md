@@ -34,7 +34,7 @@ A shared handover checklist with a login, backed by Supabase.
 2. **Create the database.** In the SQL editor, paste and run `supabase/schema.sql`.
 3. **Load the checklist.** In the SQL editor, paste and run the seed file (`tawa-seed.sql`, supplied separately).
 4. **Lock down sign-ups.** Authentication > Sign In / Providers: keep Email enabled and turn **off** "Allow new users to sign up". Only people you invite can then sign in.
-5. **Show the code in the sign-in email.** Authentication > Emails > Magic Link template: include `{{ .Token }}` in the body, for example `Your sign-in code is {{ .Token }}`. Mail scanners such as Outlook Safe Links can use up a sign-in link before the person clicks it; the code always works.
+5. **Show the code in the sign-in email.** Authentication > Emails > Magic Link template: include `{{ .Token }}` in the body, for example `Your sign-in code is {{ .Token }}`. Mail scanners such as Outlook Safe Links can use up a sign-in link before the person clicks it; the code always works. Do the same in the **Reset Password** template, which the app's "Forgot your password?" link uses.
 6. **Add people.** Authentication > Users > Add user > Create new user, one per person, using their own work email and a starting password, with "Auto Confirm User" ticked. Give each person their password privately; they can change it in the app with "Set password". This sends no email. Do not share logins: the audit trail is only as good as one account per person.
 7. **Connect the app.** Put the Project URL and `anon` `public` key (Project Settings > API) into `config.js`.
 8. **Host the app** anywhere that serves static files (GitHub Pages, Netlify, Cloudflare Pages, Vercel). Then set Authentication > URL Configuration > Site URL to the hosted address.
@@ -56,6 +56,8 @@ Signed-in users can read every table and write to none of them directly. All cha
 | `followup_done` | Records a follow-up as done (note required) and moves a recurring item to its next due date. |
 | `clear_followup` | Removes the flag. Requires a reason. |
 | `claim_admin`, `set_user_role` | The first administrator claims the role, then sets each person's side (handover team or ABC) and who else is an administrator. |
+| `password_changed`, `require_password_change` | A new login must set its own password before it can do anything; the change is verified against the starting password. An administrator can require a change again later. |
+| `admin_set_temp_password` | An administrator gives a person a temporary password, ends their sessions and forces a change at next sign-in. This writes to Supabase's `auth.users` table directly, which Supabase does not officially support. |
 | `set_user_name` | An administrator sets or corrects another person's display name. Records the old and new name. |
 | `accept_assignment` | The person an item is assigned to confirms they accept it. Only they can. |
 | `mark_not_applicable`, `restore_item` | The ABC side or an administrator closes an item as not applicable, or restores it. Both need a reason. |

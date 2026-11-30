@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <title>TAWA Handover Checklist</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=15">
+<link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
 <div class="wrap">
@@ -28,10 +28,10 @@
     <label>Email <input type="email" id="email" autocomplete="username" required></label>
     <label>Password <input type="password" id="password" autocomplete="current-password"></label>
     <button class="btn primary" type="submit" id="pwBtn">Sign in</button>
-    <p class="hint">No password yet? <button class="linkbtn" type="button" id="sendBtn">Email me a sign-in code instead</button></p>
+    <p class="hint"><button class="linkbtn" type="button" id="forgotBtn">Forgot your password?</button> · No password yet? <button class="linkbtn" type="button" id="sendBtn">Email me a sign-in code instead</button></p>
     <div id="codeStep" hidden>
-      <label>Code from the email <input type="text" id="code" inputmode="numeric" autocomplete="one-time-code"></label>
-      <p class="hint">Or open the link in the email on this device.</p>
+      <label>Code from the email, if it shows one <input type="text" id="code" inputmode="numeric" autocomplete="one-time-code"></label>
+      <p class="hint">Most people can ignore this box and open the link in the email.</p>
       <button class="btn primary" type="button" id="verifyBtn">Sign in</button>
     </div>
     <div class="err" id="loginErr" role="alert" hidden></div>
@@ -39,6 +39,16 @@
   </form>
 
   <div id="app" hidden class="wrap">
+    <form class="card" id="pwGate" hidden novalidate>
+      <h2 id="pwTitle">Set your own password</h2>
+      <p class="lede" id="pwLede">You signed in with a password someone else gave you. Choose your own before you continue, so that everything recorded under your name is yours alone.</p>
+      <label>New password <input type="password" id="pw1" autocomplete="new-password" minlength="10" required></label>
+      <label>New password again <input type="password" id="pw2" autocomplete="new-password" minlength="10" required></label>
+      <p class="hint">At least 10 characters, and different from your current one.</p>
+      <div class="err" id="pwErr" role="alert" hidden></div>
+      <div class="acts"><button class="btn primary" type="submit" id="pwSave">Save and continue</button><button class="btn" type="button" id="pwOut">Sign out</button></div>
+    </form>
+    <div id="appBody" class="wrap">
     <div class="summary">
       <div class="sumrow">
         <div class="count"><span id="nDone">0</span> of <span id="nAll">0</span> <small>ABC checked</small> <small>· <span id="nComp">0</span> completed<span id="nNa"></span></small></div>
@@ -70,7 +80,7 @@
           <button class="btn primary" type="button" id="claimBtn">Make me the administrator</button>
         </div>
         <div class="tablewrap plain"><table class="audit">
-          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Administrator</th></tr></thead>
+          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Administrator</th><th>Password</th></tr></thead>
           <tbody id="peopleBody"></tbody>
         </table></div>
       </section>
@@ -125,9 +135,10 @@
       </table></div>
     </div>
   </div>
+  </div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="config.js?v=15"></script>
-<script src="app.js?v=15"></script>
+<script src="config.js?v=19"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>
