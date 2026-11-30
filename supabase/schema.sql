@@ -71,7 +71,19 @@ create table if not exists public.completions (
 );
 alter table public.evidence drop constraint if exists evidence_kind_check;
 alter table public.evidence add constraint evidence_kind_check
-  check (kind in ('attach', 'sign', 'reopen', 'doc', 'complete', 'uncomplete'));
+  check (kind in ('attach', 'sign', 'reopen', 'doc', 'complete', 'uncomplete', 'followup'));
+
+-- Follow-ups and recurring items. Flagging an item needs a due date and a reminder date.
+create table if not exists public.followups (
+  item_id text primary key references public.items (id),
+  frequency text not null check (frequency in ('once', 'weekly', 'fortnightly', 'monthly', 'quarterly', 'halfyearly', 'yearly')),
+  due_date date not null,
+  remind_on date not null,
+  note text,
+  set_by uuid references public.profiles (id),
+  set_at timestamptz,
+  constraint followup_reminder_before_due check (remind_on <= due_date)
+);
 
 -- Who an item is assigned to and the date it is to be completed by.
 create table if not exists public.assignments (
@@ -101,11 +113,12 @@ alter table public.signoffs enable row level security;
 alter table public.audit_log enable row level security;
 alter table public.assignments enable row level security;
 alter table public.completions enable row level security;
+alter table public.followups enable row level security;
 
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles', 'areas', 'items', 'evidence', 'signoffs', 'audit_log', 'assignments', 'completions'] loop
+  foreach t in array array['profiles', 'areas', 'items', 'evidence', 'signoffs', 'audit_log', 'assignments', 'completions', 'followups'] loop
     execute format('drop policy if exists "signed-in read" on public.%I', t);
     execute format('create policy "signed-in read" on public.%I for select to authenticated using (true)', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
@@ -324,6 +337,71 @@ begin
     'previous_assigned_to', old.assigned_to, 'previous_due_date', old.due_date));
 end $$;
 
+-- Flag an item as a follow-up or recurring item (or change its dates).
+create or replace function public.set_followup(
+  p_item text, p_frequency text, p_due date, p_remind date, p_note text default null
+) returns void
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles := public._require_user(); old public.followups;
+begin
+  if not exists (select 1 from public.items where id = p_item) then raise exception 'Unknown checklist item.'; end if;
+  if p_frequency is null or p_frequency not in ('once', 'weekly', 'fortnightly', 'monthly', 'quarterly', 'halfyearly', 'yearly') then
+    raise exception 'Choose how often this recurs.';
+  end if;
+  if p_due is null then raise exception 'A due date is required.'; end if;
+  if p_remind is null then raise exception 'A reminder date is required.'; end if;
+  if p_remind > p_due then raise exception 'The reminder must be on or before the due date.'; end if;
+  select * into old from public.followups where item_id = p_item;
+  insert into public.followups (item_id, frequency, due_date, remind_on, note, set_by, set_at)
+  values (p_item, p_frequency, p_due, p_remind, nullif(btrim(p_note), ''), p.id, now())
+  on conflict (item_id) do update set frequency = excluded.frequency, due_date = excluded.due_date,
+    remind_on = excluded.remind_on, note = excluded.note, set_by = excluded.set_by, set_at = excluded.set_at;
+  insert into public.audit_log (actor, actor_email, action, item_id, details)
+  values (p.id, p.email, 'followup_set', p_item, jsonb_build_object(
+    'frequency', p_frequency, 'due_date', p_due, 'remind_on', p_remind, 'note', nullif(btrim(p_note), ''),
+    'previous_frequency', old.frequency, 'previous_due_date', old.due_date, 'previous_remind_on', old.remind_on));
+end $$;
+
+-- Record that a follow-up was done. A one-off follow-up is then cleared; a recurring
+-- one moves to its next due date, keeping the same gap between reminder and due date.
+create or replace function public.followup_done(p_item text, p_note text) returns date
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles := public._require_user(); f public.followups; v_id uuid; step interval; nxt date; gap int;
+begin
+  select * into f from public.followups where item_id = p_item;
+  if f.item_id is null then raise exception 'This item is not a follow-up or recurring item.'; end if;
+  if nullif(btrim(p_note), '') is null then raise exception 'Add a note saying what was done.'; end if;
+  v_id := public._add_evidence('followup', p_item, p_note, null, null, null);
+  if f.frequency = 'once' then
+    delete from public.followups where item_id = p_item;
+  else
+    step := case f.frequency when 'weekly' then interval '7 days' when 'fortnightly' then interval '14 days'
+      when 'monthly' then interval '1 month' when 'quarterly' then interval '3 months'
+      when 'halfyearly' then interval '6 months' else interval '1 year' end;
+    gap := f.due_date - f.remind_on;
+    nxt := (f.due_date + step)::date;
+    while nxt <= current_date loop nxt := (nxt + step)::date; end loop;
+    update public.followups set due_date = nxt, remind_on = nxt - gap where item_id = p_item;
+  end if;
+  insert into public.audit_log (actor, actor_email, action, item_id, details)
+  values (p.id, p.email, 'followup_done', p_item, jsonb_build_object(
+    'evidence_id', v_id, 'note', p_note, 'frequency', f.frequency, 'was_due', f.due_date, 'next_due', nxt));
+  return nxt;
+end $$;
+
+create or replace function public.clear_followup(p_item text, p_reason text) returns void
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles := public._require_user(); f public.followups;
+begin
+  if nullif(btrim(p_reason), '') is null then raise exception 'Give a reason for removing this.'; end if;
+  select * into f from public.followups where item_id = p_item;
+  if f.item_id is null then raise exception 'This item is not a follow-up or recurring item.'; end if;
+  delete from public.followups where item_id = p_item;
+  insert into public.audit_log (actor, actor_email, action, item_id, details)
+  values (p.id, p.email, 'followup_clear', p_item, jsonb_build_object(
+    'reason', p_reason, 'frequency', f.frequency, 'due_date', f.due_date, 'remind_on', f.remind_on));
+end $$;
+
 create or replace function public.set_my_name(p_name text) returns void
 language plpgsql security definer set search_path = public as $$
 declare p public.profiles := public._require_user();
@@ -343,6 +421,9 @@ revoke all on function public.reopen_item(text, text) from public, anon;
 revoke all on function public.complete_item(text, text, text, text, text) from public, anon;
 revoke all on function public.uncomplete_item(text, text) from public, anon;
 revoke all on function public.set_my_name(text) from public, anon;
+revoke all on function public.set_followup(text, text, date, date, text) from public, anon;
+revoke all on function public.followup_done(text, text) from public, anon;
+revoke all on function public.clear_followup(text, text) from public, anon;
 revoke all on function public.assign_item(text, uuid, date) from public, anon;
 revoke all on function public.add_item(text, text, text, text, text) from public, anon;
 grant execute on function public.attach_evidence(text, text, text, text, text) to authenticated;
@@ -351,6 +432,9 @@ grant execute on function public.reopen_item(text, text) to authenticated;
 grant execute on function public.complete_item(text, text, text, text, text) to authenticated;
 grant execute on function public.uncomplete_item(text, text) to authenticated;
 grant execute on function public.set_my_name(text) to authenticated;
+grant execute on function public.set_followup(text, text, date, date, text) to authenticated;
+grant execute on function public.followup_done(text, text) to authenticated;
+grant execute on function public.clear_followup(text, text) to authenticated;
 grant execute on function public.assign_item(text, uuid, date) to authenticated;
 grant execute on function public.add_item(text, text, text, text, text) to authenticated;
 

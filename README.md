@@ -9,6 +9,7 @@ A shared handover checklist with a login, backed by Supabase.
 - A signed-off item can only be reopened with a reason. The earlier sign-off stays in the history.
 - Every sign-off, attachment, reopen and name change is written to an audit log that cannot be edited or deleted from the app.
 - Items can be assigned to a person with a complete-by date; overdue items are flagged and each person can filter to their own.
+- Items can be flagged as follow-ups or recurring, with a required due date and reminder, and are listed on their own tab.
 - New tasks can be added to any area from the app.
 - Files of any type are stored in a private Supabase storage bucket.
 
@@ -46,6 +47,9 @@ Signed-in users can read every table and write to none of them directly. All cha
 | `sign_off` | Stage 2, "ABC checked". Adds the evidence and the check together. Fails without a note, location or file, or if the item is already checked. |
 | `attach_evidence` | Adds a note, location or file to an item without signing it off. |
 | `add_item` | Adds a new task to an area, recorded against the person who added it. |
+| `set_followup` | Flags an item as a follow-up or recurring item. Requires a due date and a reminder date. |
+| `followup_done` | Records a follow-up as done (note required) and moves a recurring item to its next due date. |
+| `clear_followup` | Removes the flag. Requires a reason. |
 | `assign_item` | Assigns an item to a person and sets the date it is to be completed by. Records the previous assignee and date. |
 | `reopen_item` | Removes a sign-off. Requires a reason and records who had signed it. |
 | `set_my_name` | Sets the display name shown beside the person's email. |
