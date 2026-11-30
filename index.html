@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <title>TAWA Handover Checklist</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=13">
+<link rel="stylesheet" href="styles.css?v=15">
 </head>
 <body>
 <div class="wrap">
@@ -45,6 +45,7 @@
         <div class="tabs">
           <button class="chipbtn" type="button" id="tabList" aria-pressed="true">Checklist</button>
           <button class="chipbtn" type="button" id="tabFollow" aria-pressed="false">Follow-ups &amp; recurring</button>
+          <button class="chipbtn" type="button" id="tabCal" aria-pressed="false">Calendar</button>
           <button class="chipbtn" type="button" id="tabBoard" aria-pressed="false">Priority board</button>
           <button class="chipbtn" type="button" id="tabPeople" aria-pressed="false" hidden>People</button>
           <button class="chipbtn" type="button" id="tabClose" aria-pressed="false" hidden>Close-out</button>
@@ -84,6 +85,25 @@
         <div class="addrow" id="closeBox"></div>
       </section>
     </div>
+    <div id="cal" hidden>
+      <section class="area">
+        <div class="areahead">
+          <div class="calnav">
+            <button class="btn" type="button" id="calPrev" aria-label="Previous month">‹</button>
+            <h2 id="calTitle"></h2>
+            <button class="btn" type="button" id="calNext" aria-label="Next month">›</button>
+            <button class="btn" type="button" id="calToday">Today</button>
+          </div>
+          <span class="tally" id="calCount"></span>
+        </div>
+        <div class="ref">
+          <div class="callegend" id="calLegend"></div>
+          <div>Each person’s items are in their own colour; click a name to hide or show them. Solid: complete-by date. Dashed: follow-up or recurring item. Dotted: reminder. Faded: a later occurrence of a recurring item. Red edge: overdue. Click an entry to open the item, or drag it to another day to change its date; the change is recorded in the audit log.</div>
+        </div>
+        <div id="calGrid"></div>
+        <div id="calAgenda"></div>
+      </section>
+    </div>
     <div id="board" hidden>
       <div class="boardbar">
         <span class="hint">Drag an item to another column to change its priority, or use the “Move to” menu on the card. Every move is recorded in the audit log.</span>
@@ -107,7 +127,7 @@
   </div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="config.js?v=13"></script>
-<script src="app.js?v=13"></script>
+<script src="config.js?v=15"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>

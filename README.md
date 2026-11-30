@@ -14,6 +14,7 @@ A shared handover checklist with a login, backed by Supabase.
 - Each login has a role. Only the handover team can mark items completed and only the ABC side can check them; an action or critical item must be completed before it is checked, and nobody can check their own completion.
 - A Close-out tab exports the register and audit log as CSV and holds the final sign-off.
 - The handover team can only work on its own column (complete, undo, add notes, accept); assignments, priorities, follow-ups and new tasks are for the ABC side and administrators.
+- A Calendar tab shows complete-by dates, follow-ups, recurring items and reminders by month, with each person's items in their own colour.
 - New tasks can be added to any area from the app.
 - Files of any type are stored in a private Supabase storage bucket.
 
