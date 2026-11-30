@@ -13,6 +13,7 @@ A shared handover checklist with a login, backed by Supabase.
 - Each item can be given a high, medium or low priority. A Priority board tab shows items in columns by priority, and dragging a card between columns changes it.
 - Each login has a role. Only the handover team can mark items completed and only the ABC side can check them; an action or critical item must be completed before it is checked, and nobody can check their own completion.
 - A Close-out tab exports the register and audit log as CSV and holds the final sign-off.
+- The handover team can only work on its own column (complete, undo, add notes, accept); assignments, priorities, follow-ups and new tasks are for the ABC side and administrators.
 - New tasks can be added to any area from the app.
 - Files of any type are stored in a private Supabase storage bucket.
 
@@ -65,6 +66,6 @@ Signed-in users can read every table and write to none of them directly. All cha
 
 Each one takes the user from the login session and the time from the server, so neither can be supplied by the browser, and each writes a row to `audit_log`. There are no update or delete paths for evidence, files or the audit log.
 
-People with access to the Supabase dashboard (project owners) can still change data directly in the database. Keep that access to as few people as possible.
+People with access to the Supabase dashboard (project owners) can still change data directly in the database, but such a change is itself logged as a `direct_change`, and the audit log cannot be edited, deleted or emptied without first removing its protection triggers. Keep dashboard access to as few people as possible.
 
 Items already marked as actioned in the original handover document are loaded as signed off with source `handover-doc` and no named person.

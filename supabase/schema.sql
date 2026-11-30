@@ -165,6 +165,7 @@ end $$;
 do $$
 declare n int;
 begin
+  perform set_config('tawa.bulk', '1', true);
   insert into public.completions (item_id, evidence_id, completed_by, completed_at, source)
   select item_id, evidence_id, null, null, 'handover-doc' from public.signoffs where source = 'handover-doc'
   on conflict (item_id) do nothing;
@@ -180,9 +181,11 @@ end $$;
 create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
+  perform set_config('tawa.bulk', '1', true);
   insert into public.profiles (id, email, full_name)
   values (new.id, new.email, nullif(btrim(new.raw_user_meta_data ->> 'full_name'), ''))
   on conflict (id) do nothing;
+  insert into public.audit_log (action, details) values ('new_login', jsonb_build_object('user', new.id, 'user_email', new.email));
   return new;
 end $$;
 
@@ -337,6 +340,7 @@ language plpgsql security definer set search_path = public as $$
 declare p public.profiles := public._require_user(); v_id text; v_note text;
 begin
   perform public._guard(null, null);
+  perform public._not_handover();
   if not exists (select 1 from public.areas where n = p_area) then raise exception 'Unknown area.'; end if;
   if p_kind is null or p_kind not in ('A', 'I', 'C') then raise exception 'Choose a type for the task.'; end if;
   if nullif(btrim(p_body), '') is null then raise exception 'Describe the task.'; end if;
@@ -361,6 +365,7 @@ create or replace function public.assign_item(
 language plpgsql security definer set search_path = public as $$
 declare p public.profiles := public._require_user(); old public.assignments;
 begin
+  perform public._not_handover();
   if not exists (select 1 from public.items where id = p_item) then
     raise exception 'Unknown checklist item.';
   end if;
@@ -394,6 +399,7 @@ create or replace function public.set_followup(
 language plpgsql security definer set search_path = public as $$
 declare p public.profiles := public._require_user(); old public.followups;
 begin
+  perform public._not_handover();
   if not exists (select 1 from public.items where id = p_item) then raise exception 'Unknown checklist item.'; end if;
   if p_frequency is null or p_frequency not in ('once', 'weekly', 'fortnightly', 'monthly', 'quarterly', 'halfyearly', 'yearly') then
     raise exception 'Choose how often this recurs.';
@@ -418,6 +424,7 @@ create or replace function public.followup_done(p_item text, p_note text) return
 language plpgsql security definer set search_path = public as $$
 declare p public.profiles := public._require_user(); f public.followups; v_id uuid; step interval; nxt date; gap int;
 begin
+  perform public._not_handover();
   select * into f from public.followups where item_id = p_item;
   if f.item_id is null then raise exception 'This item is not a follow-up or recurring item.'; end if;
   if nullif(btrim(p_note), '') is null then raise exception 'Add a note saying what was done.'; end if;
@@ -443,6 +450,7 @@ create or replace function public.clear_followup(p_item text, p_reason text) ret
 language plpgsql security definer set search_path = public as $$
 declare p public.profiles := public._require_user(); f public.followups;
 begin
+  perform public._not_handover();
   if nullif(btrim(p_reason), '') is null then raise exception 'Give a reason for removing this.'; end if;
   select * into f from public.followups where item_id = p_item;
   if f.item_id is null then raise exception 'This item is not a follow-up or recurring item.'; end if;
@@ -457,6 +465,7 @@ create or replace function public.set_priority(p_item text, p_priority text defa
 language plpgsql security definer set search_path = public as $$
 declare p public.profiles := public._require_user(); old text;
 begin
+  perform public._not_handover();
   if not exists (select 1 from public.items where id = p_item) then raise exception 'Unknown checklist item.'; end if;
   if p_priority is not null and p_priority not in ('high', 'medium', 'low') then
     raise exception 'Priority must be high, medium or low.';
@@ -490,6 +499,17 @@ begin
   end if;
   if p_item is not null and exists (select 1 from public.closures where item_id = p_item) then
     raise exception 'This item is marked not applicable. Restore it first.';
+  end if;
+end $$;
+
+-- The handover team (James / Matt) can only work on their own column: mark items
+-- completed, undo that, add notes and evidence, and accept items assigned to them.
+create or replace function public._not_handover() returns void
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles := public._require_user();
+begin
+  if p.side = 'handover' and not p.is_admin then
+    raise exception 'The handover team can only mark items completed and add notes. Ask the ABC side or an administrator to make this change.';
   end if;
 end $$;
 
@@ -647,6 +667,7 @@ revoke all on function public.uncomplete_item(text, text) from public, anon;
 revoke all on function public.set_my_name(text) from public, anon;
 revoke all on function public.set_user_name(uuid, text) from public, anon;
 revoke all on function public._guard(text, text) from public, anon, authenticated;
+revoke all on function public._not_handover() from public, anon, authenticated;
 revoke all on function public.claim_admin() from public, anon;
 revoke all on function public.set_user_role(uuid, text, boolean) from public, anon;
 revoke all on function public.accept_assignment(text) from public, anon;
@@ -694,3 +715,52 @@ create policy "handover files: signed-in read" on storage.objects
 drop policy if exists "handover files: signed-in upload" on storage.objects;
 create policy "handover files: signed-in upload" on storage.objects
   for insert to authenticated with check (bucket_id = 'handover-files');
+
+-- ---- audit safety net ---------------------------------------------------------
+-- Everything done in the app goes through the functions above, which write the audit
+-- log themselves. These triggers cover what the app cannot see: a change made directly
+-- in the database (for example from the Supabase dashboard) is logged as a
+-- 'direct_change', and the audit log itself cannot be edited, deleted or emptied.
+create or replace function public._audit_direct() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare n bigint;
+begin
+  if auth.uid() is not null or coalesce(current_setting('tawa.bulk', true), '') = '1' then return null; end if;
+  select count(*) into n from changed;
+  if n > 0 then
+    insert into public.audit_log (action, details)
+    values ('direct_change', jsonb_build_object('table', tg_table_name, 'operation', lower(tg_op), 'rows', n, 'database_user', session_user));
+  end if;
+  return null;
+end $$;
+
+create or replace function public._audit_readonly() returns trigger
+language plpgsql as $$
+begin
+  raise exception 'The audit log cannot be changed, deleted or emptied.';
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['profiles', 'areas', 'items', 'evidence', 'signoffs', 'completions', 'assignments',
+                           'followups', 'priorities', 'closures', 'closeout'] loop
+    execute format('drop trigger if exists audit_direct on public.%I', t);
+    execute format('drop trigger if exists audit_direct_ins on public.%I', t);
+    execute format('drop trigger if exists audit_direct_upd on public.%I', t);
+    execute format('drop trigger if exists audit_direct_del on public.%I', t);
+    execute format('create trigger audit_direct_ins after insert on public.%I referencing new table as changed for each statement execute function public._audit_direct()', t);
+    execute format('create trigger audit_direct_upd after update on public.%I referencing new table as changed for each statement execute function public._audit_direct()', t);
+    execute format('create trigger audit_direct_del after delete on public.%I referencing old table as changed for each statement execute function public._audit_direct()', t);
+  end loop;
+end $$;
+
+drop trigger if exists audit_log_readonly on public.audit_log;
+create trigger audit_log_readonly before update or delete on public.audit_log
+  for each row execute function public._audit_readonly();
+drop trigger if exists audit_log_no_truncate on public.audit_log;
+create trigger audit_log_no_truncate before truncate on public.audit_log
+  for each statement execute function public._audit_readonly();
+
+revoke all on function public._audit_direct() from public, anon, authenticated;
+revoke all on function public._audit_readonly() from public, anon, authenticated;

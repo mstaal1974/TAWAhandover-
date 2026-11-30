@@ -9,7 +9,7 @@ const STAGE1 = 'James / Matt', STAGE2 = 'ABC';   // column headings: completed b
 const FREQ = { once: 'One-off follow-up', weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly', quarterly: 'Quarterly', halfyearly: 'Every 6 months', yearly: 'Yearly' };
 const PRIORITY = { high: 'High', medium: 'Medium', low: 'Low' };
 const SIDE = { handover: 'Handover team (James / Matt)', abc: 'ABC' };
-const ACTION = { set_user_name: 'Changed a person’s name', claim_admin: 'Became administrator', set_role: 'Changed role', accept: 'Accepted assignment', not_applicable: 'Marked not applicable', restore: 'Restored item', final_signoff: 'Final sign-off', reopen_handover: 'Handover reopened', set_priority: 'Changed priority', followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
+const ACTION = { direct_change: 'Direct database change', new_login: 'Login created', set_user_name: 'Changed a person’s name', claim_admin: 'Became administrator', set_role: 'Changed role', accept: 'Accepted assignment', not_applicable: 'Marked not applicable', restore: 'Restored item', final_signoff: 'Final sign-off', reopen_handover: 'Handover reopened', set_priority: 'Changed priority', followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
 const $ = id => document.getElementById(id);
 
 function h(tag, props, ...kids) {
@@ -47,6 +47,8 @@ const priority = new Map();        // item id -> 'high' | 'medium' | 'low'
 const closures = new Map();        // item id -> not-applicable closure
 let closeout = null, hasRoles = false;
 const my = () => (me && people.get(me.id)) || {};
+// The handover team works only on its own column: complete, undo, add notes, accept.
+const restricted = () => hasRoles && my().side === 'handover' && !my().is_admin;
 const completed = new Map();       // item id -> completion (stage 1)
 let filter = 'all', built = false, hasAssign = false, hasStages = false, hasFollow = false, hasPriority = false, view = 'list';
 
@@ -184,7 +186,8 @@ function build() {
       rows.set(it.id, r); a.ids.push(it.id); g.ids.push(it.id); g.el.append(r.el);
     }
     a.addSlot = h('div');
-    a.el.append(h('div', { class: 'addrow' }, h('button', { class: 'btn', type: 'button', text: 'Add a task to this area…', onclick: () => openAdd(a) }), a.addSlot));
+    a.addRow = h('div', { class: 'addrow' }, h('button', { class: 'btn', type: 'button', text: 'Add a task to this area…', onclick: () => openAdd(a) }), a.addSlot);
+    a.el.append(a.addRow);
     root.append(a.el);
   }
   $('nAll').textContent = rows.size;
@@ -267,7 +270,7 @@ function renderItem(id) {
   r.el.classList.toggle('done', !!s || !!na); r.el.classList.toggle('na', !!na);
   r.tags.replaceChildren(...[h('span', { class: 'tag ' + r.kind, text: KIND[r.kind] }),
     na ? h('span', { class: 'tag', text: 'Not applicable' }) : s ? h('span', { class: 'tag done', text: 'ABC checked' }) : c ? h('span', { class: 'tag prog', text: 'Awaiting ABC check' }) : ev.length ? h('span', { class: 'tag prog', text: 'In progress' }) : null,
-    hasPriority ? prioritySelect(id) : null].filter(Boolean));
+    hasPriority ? (restricted() ? (priority.has(id) ? h('span', { class: 'tag', text: PRIORITY[priority.get(id)] + ' priority' }) : null) : prioritySelect(id)) : null].filter(Boolean));
   r.na.replaceChildren(...(na ? [h('b', { text: 'Not applicable: ' }), na.reason, h('span', { class: 'hint', text: ' · ' + nameOf(na.closed_by) + ' · ' + fmt(na.closed_at) })] : []));
   show(r.na, !!na);
   const g = assigned.get(id), late = isLate(id);
@@ -303,8 +306,8 @@ function renderItem(id) {
   const canClose = hasRoles && !locked && (mine.side === 'abc' || mine.is_admin);
   r.acts.replaceChildren(...[
     h('button', { class: 'btn', type: 'button', text: 'Attach note, link or file…', onclick: () => openForm(id, 'attach') }),
-    hasAssign && h('button', { class: 'btn', type: 'button', text: assigned.has(id) ? 'Change assignment…' : 'Assign…', onclick: () => openAssign(id) }),
-    hasFollow && h('button', { class: 'btn', type: 'button', text: follow.has(id) ? 'Change recurring / follow-up…' : 'Recurring / follow-up…', onclick: () => openFollow(id, rows.get(id).slot) }),
+    hasAssign && !restricted() && h('button', { class: 'btn', type: 'button', text: assigned.has(id) ? 'Change assignment…' : 'Assign…', onclick: () => openAssign(id) }),
+    hasFollow && !restricted() && h('button', { class: 'btn', type: 'button', text: follow.has(id) ? 'Change recurring / follow-up…' : 'Recurring / follow-up…', onclick: () => openFollow(id, rows.get(id).slot) }),
     canClose && !na && !s && h('button', { class: 'btn', type: 'button', text: 'Not applicable…', onclick: () => textForm(r.slot, { label: 'Why is this item not applicable? (required)', placeholder: 'For example: 2027 delivery is not proceeding', button: 'Mark not applicable', run: t => sb.rpc('mark_not_applicable', { p_item: id, p_reason: t }) }) }),
     canClose && na && h('button', { class: 'btn', type: 'button', text: 'Restore…', onclick: () => textForm(r.slot, { label: 'Why is this item being restored? (required)', button: 'Restore item', run: t => sb.rpc('restore_item', { p_item: id, p_reason: t }) }) }),
   ].filter(Boolean));
@@ -318,6 +321,7 @@ function renderAll() {
   $('nNa').textContent = na ? ' · ' + na + ' not applicable' : '';
   for (const a of areas) { const live = a.ids.filter(i => !closures.has(i)); a.tally.textContent = live.filter(i => completed.has(i)).length + ' completed · ' + live.filter(i => signoffs.has(i)).length + ' ABC checked · of ' + live.length; }
   $('barFill').style.width = (total ? done / total * 100 : 0) + '%';
+  for (const a of areas) if (a.addRow) show(a.addRow, !restricted() && !closeout);
   $('closedBanner').textContent = closeout ? 'This handover was closed by ' + nameOf(closeout.signed_by) + ' on ' + fmt(closeout.signed_at) + '. Sign-off changes are locked; notes, attachments and follow-ups still work.' : '';
   show($('closedBanner'), !!closeout);
   applyFilter();
@@ -481,7 +485,7 @@ function renderFollow() {
         h('div', { class: 'hint', text: [it.area ? it.area + ' ' + (areaOf.get(it.area) || '') : '', priority.has(f.item_id) ? PRIORITY[priority.get(f.item_id)] + ' priority' : '', g && g.assigned_to ? 'Assigned to ' + nameOf(g.assigned_to) : 'Unassigned', f.note].filter(Boolean).join(' · ') })),
       h('div', { class: 'fcell' }, h('span', { class: 'tag ' + (st === 'upcoming' ? '' : st === 'overdue' ? 'C' : 'prog'), text: LABEL[st] }), h('div', { text: FREQ[f.frequency] || f.frequency })),
       h('div', { class: 'fcell' }, h('div', null, 'Due ', h('b', { text: fmtDay(f.due_date) })), h('div', { class: 'hint', text: 'Reminder ' + fmtDay(f.remind_on) })),
-      h('div', { class: 'acts' },
+      restricted() ? h('div') : h('div', { class: 'acts' },
         h('button', { class: 'btn primary', type: 'button', text: 'Done…', onclick: () => openFollowText(f.item_id, slot, 'done') }),
         h('button', { class: 'btn', type: 'button', text: 'Change…', onclick: () => openFollow(f.item_id, slot) }),
         h('button', { class: 'btn', type: 'button', text: 'Remove…', onclick: () => openFollowText(f.item_id, slot, 'clear') })),
@@ -529,6 +533,8 @@ async function loadAudit() {
       a.action === 'assign' && (d.previous_assigned_to || d.previous_due_date) && 'Was ' + (d.previous_assigned_to ? nameOf(d.previous_assigned_to) : 'unassigned') + (d.previous_due_date ? ', ' + fmtDay(d.previous_due_date) : ''),
       a.action === 'set_role' && (d.user_email || '') + ': ' + (SIDE[d.side] || 'no role') + (d.admin ? ', administrator' : '') + ' (was ' + (SIDE[d.previous_side] || 'no role') + (d.previous_admin ? ', administrator' : '') + ')',
       a.action === 'restore' && d.previous_reason && 'Was not applicable: ' + d.previous_reason,
+      a.action === 'direct_change' && 'Table: ' + d.table + ' · ' + d.operation + (d.rows ? ' of ' + d.rows + ' row(s)' : '') + ' · made outside the app as ' + d.database_user,
+      a.action === 'new_login' && (d.user_email || ''),
       a.action === 'set_user_name' && (d.user_email || '') + ': ' + (d.from || '(none)') + ' → ' + d.to,
       a.action === 'set_name' && (d.from || '(none)') + ' → ' + d.to,
       a.action === 'uncomplete' && d.previous_completed_at && 'Was completed by ' + nameOf(d.previous_completed_by) + ' on ' + fmt(d.previous_completed_at),
@@ -559,11 +565,13 @@ function boardCard(it) {
   const move = h('select', { class: 'prio none', 'aria-label': 'Move to another priority' },
     COLS.map(([k, l]) => h('option', { value: k, selected: k === cur, text: k === cur ? 'In: ' + l : 'Move to: ' + l })));
   move.addEventListener('change', () => { move.disabled = true; movePriority(id, move.value); });
-  const card = h('div', { class: 'card2' + (s ? ' done' : ''), draggable: 'true' },
+  const lock = restricted();
+  const card = h('div', { class: 'card2' + (s ? ' done' : '') + (lock ? ' fixed' : ''), draggable: lock ? 'false' : 'true' },
     h('div', { class: 'ct', text: it.body }),
     h('div', { class: 'hint', text: [it.area, g && g.assigned_to ? nameOf(g.assigned_to) : '', g && g.due_date ? 'by ' + fmtDay(g.due_date) + (isLate(id) ? ' (overdue)' : '') : ''].filter(Boolean).join(' · ') }),
     h('div', { class: 'tags' }, h('span', { class: 'tag ' + it.kind, text: KIND[it.kind] }),
-      s ? h('span', { class: 'tag done', text: 'ABC checked' }) : c ? h('span', { class: 'tag prog', text: 'Awaiting ABC check' }) : null, move));
+      s ? h('span', { class: 'tag done', text: 'ABC checked' }) : c ? h('span', { class: 'tag prog', text: 'Awaiting ABC check' }) : null, lock ? null : move));
+  if (lock) return card;
   card.addEventListener('dragstart', ev => { dragId = id; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', id); card.classList.add('dragging'); });
   card.addEventListener('dragend', () => { dragId = null; card.classList.remove('dragging'); for (const c2 of document.querySelectorAll('.col.over')) c2.classList.remove('over'); });
   return card;
@@ -593,7 +601,7 @@ function renderPeople() {
   const admin = !!my().is_admin, list = [...people.values()].sort((a, b) => (a.full_name || a.email).localeCompare(b.full_name || b.email));
   show($('claimBox'), !list.some(p => p.is_admin));
   $('peopleBody').replaceChildren(...list.map(p => {
-    const side = h('select', { 'aria-label': 'Role for ' + p.email }, h('option', { value: '', selected: !p.side, text: 'No role (read, attach, assign only)' }),
+    const side = h('select', { 'aria-label': 'Role for ' + p.email }, h('option', { value: '', selected: !p.side, text: 'No role' }),
       Object.entries(SIDE).map(([k, l]) => h('option', { value: k, selected: k === p.side, text: l })));
     const adm = h('input', { type: 'checkbox', 'aria-label': 'Administrator: ' + p.email }); adm.checked = !!p.is_admin;
     const save = async () => {
