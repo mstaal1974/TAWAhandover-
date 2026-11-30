@@ -7,7 +7,8 @@ const BUCKET = 'handover-files';
 const KIND = { A: 'Action', I: 'Inform', C: 'Critical' };
 const STAGE1 = 'James / Matt', STAGE2 = 'ABC';   // column headings: completed by, checked by
 const FREQ = { once: 'One-off follow-up', weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly', quarterly: 'Quarterly', halfyearly: 'Every 6 months', yearly: 'Yearly' };
-const ACTION = { followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
+const PRIORITY = { high: 'High', medium: 'Medium', low: 'Low' };
+const ACTION = { set_priority: 'Changed priority', followup_set: 'Set follow-up / recurring', followup_done: 'Follow-up done', followup_clear: 'Follow-up removed', update: 'Updated', sign_off: 'ABC checked', attach: 'Attached', reopen: 'ABC check reopened', complete: 'Completed', uncomplete: 'Completion undone', migrate: 'Migrated', set_name: 'Changed name', assign: 'Assigned', add_item: 'Added task', seed: 'Loaded' };
 const $ = id => document.getElementById(id);
 
 function h(tag, props, ...kids) {
@@ -41,8 +42,9 @@ const evidence = new Map();        // item id -> [evidence]
 const people = new Map();          // user id -> profile
 const assigned = new Map();        // item id -> assignment
 const follow = new Map();          // item id -> follow-up / recurring settings
+const priority = new Map();        // item id -> 'high' | 'medium' | 'low'
 const completed = new Map();       // item id -> completion (stage 1)
-let filter = 'all', built = false, hasAssign = false, hasStages = false, hasFollow = false, view = 'list';
+let filter = 'all', built = false, hasAssign = false, hasStages = false, hasFollow = false, hasPriority = false, view = 'list';
 
 const nameOf = id => { if (!id) return 'the original handover document'; const p = people.get(id); return p ? (p.full_name ? p.full_name + ' (' + p.email + ')' : p.email) : 'Unknown user'; };
 
@@ -110,7 +112,7 @@ function renderWho() {
 
 // ---- data -------------------------------------------------------------
 async function load() {
-  const [a, i, e, s, p, g, c, fu] = await Promise.all([
+  const [a, i, e, s, p, g, c, fu, pr] = await Promise.all([
     sb.from('areas').select('*').order('sort'),
     sb.from('items').select('*').order('sort'),
     sb.from('evidence').select('*').order('created_at', { ascending: true, nullsFirst: true }),
@@ -119,10 +121,12 @@ async function load() {
     sb.from('assignments').select('*'),
     sb.from('completions').select('*'),
     sb.from('followups').select('*'),
+    sb.from('priorities').select('*'),
   ]);
   const err = a.error || i.error || e.error || s.error || p.error;
   if (err) { notice('Could not load the checklist: ' + err.message); return; }
   // Assignments arrive with a later schema version; the rest still works without them.
+  priority.clear(); hasPriority = !pr.error; if (hasPriority) for (const x of pr.data) priority.set(x.item_id, x.priority);
   follow.clear(); hasFollow = !fu.error; if (hasFollow) for (const x of fu.data) follow.set(x.item_id, x);
   completed.clear(); hasStages = !c.error; if (hasStages) for (const x of c.data) completed.set(x.item_id, x);
   assigned.clear(); hasAssign = !g.error; if (hasAssign) for (const x of g.data) assigned.set(x.item_id, x);
@@ -174,7 +178,7 @@ function build() {
     root.append(a.el);
   }
   $('nAll').textContent = rows.size;
-  const defs = [['all', 'All'], ['todo', 'To complete'], ['tocheck', 'Awaiting ABC check'], ['done', 'ABC checked'], ['A', 'Actions'], ['C', 'Critical'], ['I', 'Inform'], ['mine', 'Assigned to me'], ['overdue', 'Overdue']];
+  const defs = [['all', 'All'], ['todo', 'To complete'], ['tocheck', 'Awaiting ABC check'], ['done', 'ABC checked'], ['A', 'Actions'], ['C', 'Critical'], ['I', 'Inform'], ['high', 'High priority'], ['medium', 'Medium priority'], ['low', 'Low priority'], ['mine', 'Assigned to me'], ['overdue', 'Overdue']];
   $('filters').replaceChildren(...defs.map(([k, l]) => h('button', { class: 'chipbtn', type: 'button', 'aria-pressed': k === filter ? 'true' : 'false', 'data-f': k, text: l, onclick: () => {
     filter = k; for (const b of $('filters').children) b.setAttribute('aria-pressed', b.dataset.f === k ? 'true' : 'false'); applyFilter();
   } })));
@@ -212,11 +216,27 @@ function stageCell(el, label, rec, by, at, doText, onDo, undoText, onUndo) {
   ].filter(Boolean));
 }
 
+// Priority picker shown on each item. Saves as soon as a value is chosen.
+function prioritySelect(id) {
+  const cur = priority.get(id) || '';
+  const sel = h('select', { class: 'prio ' + (cur || 'none'), 'aria-label': 'Priority' },
+    h('option', { value: '', selected: !cur, text: 'Priority: none' }),
+    Object.entries(PRIORITY).map(([k, l]) => h('option', { value: k, selected: k === cur, text: 'Priority: ' + l })));
+  sel.addEventListener('change', async () => {
+    sel.disabled = true;
+    const { error } = await sb.rpc('set_priority', { p_item: id, p_priority: sel.value || null });
+    if (error) { notice('The priority could not be saved: ' + error.message); sel.value = cur; sel.disabled = false; return; }
+    notice(''); await load();
+  });
+  return sel;
+}
+
 function renderItem(id) {
   const r = rows.get(id), s = signoffs.get(id), c = completed.get(id), ev = evidence.get(id) || [];
   r.el.classList.toggle('done', !!s);
   r.tags.replaceChildren(...[h('span', { class: 'tag ' + r.kind, text: KIND[r.kind] }),
-    s ? h('span', { class: 'tag done', text: 'ABC checked' }) : c ? h('span', { class: 'tag prog', text: 'Awaiting ABC check' }) : ev.length ? h('span', { class: 'tag prog', text: 'In progress' }) : null].filter(Boolean));
+    s ? h('span', { class: 'tag done', text: 'ABC checked' }) : c ? h('span', { class: 'tag prog', text: 'Awaiting ABC check' }) : ev.length ? h('span', { class: 'tag prog', text: 'In progress' }) : null,
+    hasPriority ? prioritySelect(id) : null].filter(Boolean));
   const g = assigned.get(id), late = isLate(id);
   r.asg.replaceChildren(...(g ? [
     g.assigned_to ? h('span', null, 'Assigned to ', h('b', { text: nameOf(g.assigned_to) })) : h('span', { text: 'Unassigned' }),
@@ -253,6 +273,7 @@ function renderAll() {
 
 function applyFilter() {
   const vis = id => { const d = signoffs.has(id), c = completed.has(id); return filter === 'all' || (filter === 'todo' && !c && !d) || (filter === 'tocheck' && c && !d) || (filter === 'done' && d) || filter === rows.get(id).kind
+    || (PRIORITY[filter] && priority.get(id) === filter)
     || (filter === 'mine' && (assigned.get(id) || {}).assigned_to === me.id) || (filter === 'overdue' && isLate(id)); };
   for (const a of areas) {
     let any = false;
@@ -401,7 +422,7 @@ function renderFollow() {
     return h('div', { class: 'frow ' + st },
       h('div', { class: 'fmain' },
         h('div', { class: 't', text: it.body || f.item_id }),
-        h('div', { class: 'hint', text: [it.area ? it.area + ' ' + (areaOf.get(it.area) || '') : '', g && g.assigned_to ? 'Assigned to ' + nameOf(g.assigned_to) : 'Unassigned', f.note].filter(Boolean).join(' · ') })),
+        h('div', { class: 'hint', text: [it.area ? it.area + ' ' + (areaOf.get(it.area) || '') : '', priority.has(f.item_id) ? PRIORITY[priority.get(f.item_id)] + ' priority' : '', g && g.assigned_to ? 'Assigned to ' + nameOf(g.assigned_to) : 'Unassigned', f.note].filter(Boolean).join(' · ') })),
       h('div', { class: 'fcell' }, h('span', { class: 'tag ' + (st === 'upcoming' ? '' : st === 'overdue' ? 'C' : 'prog'), text: LABEL[st] }), h('div', { text: FREQ[f.frequency] || f.frequency })),
       h('div', { class: 'fcell' }, h('div', null, 'Due ', h('b', { text: fmtDay(f.due_date) })), h('div', { class: 'hint', text: 'Reminder ' + fmtDay(f.remind_on) })),
       h('div', { class: 'acts' },
@@ -446,6 +467,7 @@ async function loadAudit() {
     const detail = [d.note || d.reason, d.location && 'Location: ' + d.location, d.file_name && 'File: ' + d.file_name,
       /^followup_(set|clear)$/.test(a.action) && (FREQ[d.frequency] || '') + ' · Due ' + fmtDay(d.due_date) + ' · Reminder ' + fmtDay(d.remind_on),
       a.action === 'followup_done' && 'Was due ' + fmtDay(d.was_due) + (d.next_due ? ' · Next due ' + fmtDay(d.next_due) : ' · Cleared'),
+      a.action === 'set_priority' && (PRIORITY[d.priority] || 'None') + ' (was ' + (PRIORITY[d.previous_priority] || 'none') + ')',
       a.action === 'add_item' && [d.body, d.detail].filter(Boolean).join(' · '),
       a.action === 'assign' && (d.assigned_to ? 'To ' + nameOf(d.assigned_to) : 'Unassigned') + (d.due_date ? ' · Complete by ' + fmtDay(d.due_date) : ' · No date'),
       a.action === 'assign' && (d.previous_assigned_to || d.previous_due_date) && 'Was ' + (d.previous_assigned_to ? nameOf(d.previous_assigned_to) : 'unassigned') + (d.previous_due_date ? ', ' + fmtDay(d.previous_due_date) : ''),
