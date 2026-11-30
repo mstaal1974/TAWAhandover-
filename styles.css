@@ -143,3 +143,21 @@ select.prio.high{background:var(--crit-bg);color:var(--crit);border-color:var(--
 select.prio.medium{background:var(--warn-bg);color:var(--warn);border-color:var(--warn)}
 select.prio.low{background:var(--sunk);color:var(--fg)}
 .tags{align-items:center}
+
+/* Priority board */
+.boardbar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;margin-bottom:12px}
+#boardCols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:start}
+.col{background:var(--surface);border:1px solid var(--line);border-top:3px solid var(--line);border-radius:10px;display:flex;flex-direction:column;min-width:0}
+.col.high{border-top-color:var(--crit)}
+.col.medium{border-top-color:var(--warn)}
+.col.low{border-top-color:var(--accent)}
+.col.over{outline:2px dashed var(--accent);outline-offset:-2px;background:var(--sunk)}
+.colt{display:flex;justify-content:space-between;align-items:baseline;padding:10px 12px;border-bottom:1px solid var(--line);font-family:var(--display)}
+.colbody{display:flex;flex-direction:column;gap:8px;padding:10px;max-height:70vh;overflow-y:auto;min-height:80px}
+.colempty{padding:16px 4px;text-align:center}
+.card2{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;display:flex;flex-direction:column;gap:5px;cursor:grab;font-size:.9rem;overflow-wrap:anywhere}
+.card2:active{cursor:grabbing}
+.card2.dragging{opacity:.45}
+.card2.done .ct{color:var(--muted)}
+@media (max-width:900px){#boardCols{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:520px){#boardCols{grid-template-columns:1fr}.colbody{max-height:50vh}}

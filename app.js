@@ -137,7 +137,7 @@ async function load() {
   notice("");
   if (!items.length) notice('Signed in, but the checklist is empty. Run the seed SQL file in Supabase to load the items.');
   renderWho(); renderAll();
-  renderFollow();
+  renderFollow(); renderBoard();
   if (view === 'audit') loadAudit();
 }
 
@@ -482,14 +482,60 @@ async function loadAudit() {
       h('td', { text: detail }));
   }));
 }
+// ---- priority board ------------------------------------------------------
+// Four columns; dragging a card to another column sets its priority through the
+// same audited function as the picker on the checklist.
+const COLS = [['high', 'High'], ['medium', 'Medium'], ['low', 'Low'], ['', 'No priority']];
+let showChecked = false, dragId = null;
+
+async function movePriority(id, to) {
+  if ((priority.get(id) || '') === to) return;
+  const { error } = await sb.rpc('set_priority', { p_item: id, p_priority: to || null });
+  if (error) notice('The priority could not be changed: ' + error.message); else notice('');
+  await load();
+}
+
+function boardCard(it) {
+  const id = it.id, s = signoffs.has(id), c = completed.has(id), g = assigned.get(id), cur = priority.get(id) || '';
+  const move = h('select', { class: 'prio none', 'aria-label': 'Move to another priority' },
+    COLS.map(([k, l]) => h('option', { value: k, selected: k === cur, text: k === cur ? 'In: ' + l : 'Move to: ' + l })));
+  move.addEventListener('change', () => { move.disabled = true; movePriority(id, move.value); });
+  const card = h('div', { class: 'card2' + (s ? ' done' : ''), draggable: 'true' },
+    h('div', { class: 'ct', text: it.body }),
+    h('div', { class: 'hint', text: [it.area, g && g.assigned_to ? nameOf(g.assigned_to) : '', g && g.due_date ? 'by ' + fmtDay(g.due_date) + (isLate(id) ? ' (overdue)' : '') : ''].filter(Boolean).join(' · ') }),
+    h('div', { class: 'tags' }, h('span', { class: 'tag ' + it.kind, text: KIND[it.kind] }),
+      s ? h('span', { class: 'tag done', text: 'ABC checked' }) : c ? h('span', { class: 'tag prog', text: 'Awaiting ABC check' }) : null, move));
+  card.addEventListener('dragstart', ev => { dragId = id; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', id); card.classList.add('dragging'); });
+  card.addEventListener('dragend', () => { dragId = null; card.classList.remove('dragging'); for (const c2 of document.querySelectorAll('.col.over')) c2.classList.remove('over'); });
+  return card;
+}
+
+function renderBoard() {
+  show($('tabBoard'), hasPriority);
+  const pool = items.filter(i => showChecked || !signoffs.has(i.id));
+  $('boardCols').replaceChildren(...COLS.map(([k, l]) => {
+    const mine = pool.filter(i => (priority.get(i.id) || '') === k);
+    const col = h('div', { class: 'col ' + (k || 'none') },
+      h('div', { class: 'colt' }, h('b', { text: l }), h('span', { class: 'tally', text: String(mine.length) })),
+      h('div', { class: 'colbody' }, mine.length ? mine.map(boardCard) : h('div', { class: 'hint colempty', text: 'Drop items here' })));
+    col.addEventListener('dragover', ev => { if (dragId) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move'; col.classList.add('over'); } });
+    col.addEventListener('dragleave', ev => { if (!col.contains(ev.relatedTarget)) col.classList.remove('over'); });
+    col.addEventListener('drop', ev => { ev.preventDefault(); col.classList.remove('over'); const id = dragId || ev.dataTransfer.getData('text/plain'); dragId = null; if (rows.has(id)) movePriority(id, k); });
+    return col;
+  }));
+  $('boardToggle').textContent = showChecked ? 'Hide ABC checked items' : 'Show ABC checked items';
+}
+$('boardToggle').addEventListener('click', () => { showChecked = !showChecked; renderBoard(); });
+
 function tab(v) {
   view = v;
-  show($('areas'), v === 'list'); show($('filters'), v === 'list'); show($('follow'), v === 'follow'); show($('audit'), v === 'audit');
-  for (const [id, k] of [['tabList', 'list'], ['tabFollow', 'follow'], ['tabAudit', 'audit']]) $(id).setAttribute('aria-pressed', v === k ? 'true' : 'false');
+  show($('areas'), v === 'list'); show($('filters'), v === 'list'); show($('follow'), v === 'follow'); show($('board'), v === 'board'); show($('audit'), v === 'audit');
+  for (const [id, k] of [['tabList', 'list'], ['tabFollow', 'follow'], ['tabBoard', 'board'], ['tabAudit', 'audit']]) $(id).setAttribute('aria-pressed', v === k ? 'true' : 'false');
   if (v === 'audit') loadAudit();
 }
 $('tabList').addEventListener('click', () => tab('list'));
 $('tabFollow').addEventListener('click', () => tab('follow'));
+$('tabBoard').addEventListener('click', () => tab('board'));
 $('tabAudit').addEventListener('click', () => tab('audit'));
 $('refresh').addEventListener('click', () => load());
 

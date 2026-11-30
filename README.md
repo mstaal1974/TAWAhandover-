@@ -10,7 +10,7 @@ A shared handover checklist with a login, backed by Supabase.
 - Every sign-off, attachment, reopen and name change is written to an audit log that cannot be edited or deleted from the app.
 - Items can be assigned to a person with a complete-by date; overdue items are flagged and each person can filter to their own.
 - Items can be flagged as follow-ups or recurring, with a required due date and reminder, and are listed on their own tab.
-- Each item can be given a high, medium or low priority.
+- Each item can be given a high, medium or low priority. A Priority board tab shows items in columns by priority, and dragging a card between columns changes it.
 - New tasks can be added to any area from the app.
 - Files of any type are stored in a private Supabase storage bucket.
 

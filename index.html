@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <title>TAWA Handover Checklist</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=9">
+<link rel="stylesheet" href="styles.css?v=10">
 </head>
 <body>
 <div class="wrap">
@@ -45,6 +45,7 @@
         <div class="tabs">
           <button class="chipbtn" type="button" id="tabList" aria-pressed="true">Checklist</button>
           <button class="chipbtn" type="button" id="tabFollow" aria-pressed="false">Follow-ups &amp; recurring</button>
+          <button class="chipbtn" type="button" id="tabBoard" aria-pressed="false">Priority board</button>
           <button class="chipbtn" type="button" id="tabAudit" aria-pressed="false">Audit log</button>
           <button class="chipbtn" type="button" id="refresh">Refresh</button>
         </div>
@@ -53,6 +54,13 @@
       <div class="filters" id="filters"></div>
     </div>
     <div id="areas" class="wrap"></div>
+    <div id="board" hidden>
+      <div class="boardbar">
+        <span class="hint">Drag an item to another column to change its priority, or use the “Move to” menu on the card. Every move is recorded in the audit log.</span>
+        <button class="btn" type="button" id="boardToggle">Show ABC checked items</button>
+      </div>
+      <div id="boardCols"></div>
+    </div>
     <div id="follow" hidden>
       <section class="area">
         <div class="areahead"><h2>Follow-ups &amp; recurring</h2><span class="tally">Soonest due first</span></div>
@@ -69,7 +77,7 @@
   </div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="config.js?v=9"></script>
-<script src="app.js?v=9"></script>
+<script src="config.js?v=10"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
